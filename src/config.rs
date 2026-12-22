@@ -31,6 +31,9 @@ pub struct Strip {
     pub eq: Vec<Band>,
     pub fine: Fine,
     pub cleaner: Cleaner,
+    pub center: u32,
+    /// Level to each output, in dB.
+    pub sends: Vec<f32>,
     pub shown: bool,
 }
 
@@ -41,6 +44,8 @@ pub struct Out {
     pub device: Output,
     pub mono: bool,
     pub delay: f32,
+    pub reverb: f32,
+    pub echo: f32,
     pub eq: Vec<Band>,
     pub gain: f32,
     pub mute: bool,
@@ -229,16 +234,24 @@ impl Config {
             p.mono.store(s.mono, Relaxed);
             p.mute.store(s.mute, Relaxed);
             p.wires.store(s.wires.unwrap_or_else(|| straight(s.routes)), Relaxed);
+            p.center.store(s.center, Relaxed);
+            for (o, v) in p.send_db.iter().enumerate() {
+                v.set(s.sends.get(o).copied().unwrap_or(0.0));
+            }
             *p.eq.lock().unwrap() = fill_eq(&s.eq);
             *p.fine.lock().unwrap() = s.fine;
             *p.cleaner.lock().unwrap() = s.cleaner.clone();
             p.fine_gen.fetch_add(1, Relaxed);
+            // A file from last time waits for the play button.
+            sh.players[i].pause.store(true, Relaxed);
             sh.in_slots[i].set(s.source.clone());
         }
         for (i, o) in self.outs.iter().enumerate() {
             sh.outs[i].gain_db.set(o.gain);
             sh.outs[i].mono.store(o.mono, Relaxed);
             sh.outs[i].delay_ms.set(o.delay);
+            sh.outs[i].reverb.set(o.reverb);
+            sh.outs[i].echo.set(o.echo);
             *sh.outs[i].eq.lock().unwrap() = fill_eq(&o.eq);
             sh.outs[i].eq_gen.fetch_add(1, Relaxed);
             sh.outs[i].mute.store(o.mute, Relaxed);
@@ -272,6 +285,8 @@ impl Config {
                 wires: Some(p.wires.load(Relaxed)),
                 eq: p.eq.lock().unwrap().to_vec(),
                 fine: *p.fine.lock().unwrap(),
+                center: p.center.load(Relaxed),
+                sends: p.send_db.iter().map(|v| v.get()).collect(),
                 cleaner: p.cleaner.lock().unwrap().clone(),
                 shown: s.shown || sh.in_slots[i].get() != Source::None,
             };
@@ -282,6 +297,8 @@ impl Config {
             o.gain = sh.outs[i].gain_db.get();
             o.mono = sh.outs[i].mono.load(Relaxed);
             o.delay = sh.outs[i].delay_ms.get();
+            o.reverb = sh.outs[i].reverb.get();
+            o.echo = sh.outs[i].echo.get();
             o.eq = sh.outs[i].eq.lock().unwrap().to_vec();
             o.mute = sh.outs[i].mute.load(Relaxed);
         }

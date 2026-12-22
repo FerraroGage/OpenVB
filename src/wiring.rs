@@ -31,7 +31,7 @@ impl Window {
         g.text(
             area.min + vec2(0.0, 24.0),
             Align2::LEFT_TOP,
-            "Drag from one plug to another to connect them. Click a wire to cut it. L and R are separate.",
+            "Drag from plug to plug to connect. Click a wire to cut it. Scroll on a wire to change its level.",
             plain(14.0),
             t.dim,
         );
@@ -115,6 +115,7 @@ impl Window {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(n, _)| n)
         });
+        let mut labels = vec![];
         for (n, &(i, o, k, a, b)) in all.iter().enumerate() {
             let p = &sh.strips[i];
             let stopped = p.blocked.load(Relaxed) >> o & 1 == 1;
@@ -129,9 +130,25 @@ impl Window {
                 t.dim.gamma_multiply(0.7)
             };
             g.add(wire(a, b, c, if aimed == Some(n) { 3.5 } else { 2.0 }));
+            let lv = p.send_db[o].get();
+            if aimed == Some(n) || (lv != 0.0 && k % 3 == 0) {
+                let text = if lv <= -59.9 { "silent".into() } else { format!("{lv:+.1} dB") };
+                let at = a + (b - a) * 0.5;
+                let box_ = Rect::from_center_size(at, vec2(58.0, 18.0));
+                labels.push((box_, text, aimed == Some(n)));
+            }
+        }
+        for (r, text, hot) in labels {
+            g.rect(r, 2.0, t.well, Stroke::new(1.0, if hot { t.text } else { t.edge }), egui::StrokeKind::Inside);
+            g.text(r.center(), Align2::CENTER_CENTER, text, plain(12.0), t.text);
         }
         if let Some(n) = aimed {
             let (i, o, k, ..) = all[n];
+            let turn = ui.input(|i| i.smooth_scroll_delta.y);
+            if turn != 0.0 {
+                let v = &sh.strips[i].send_db[o];
+                v.set((v.get() + turn / 40.0).clamp(-60.0, 12.0));
+            }
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             if ui.input(|i| i.pointer.primary_clicked()) {
                 sh.strips[i].wires.fetch_and(!(1 << (o * 4 + k)), Relaxed);

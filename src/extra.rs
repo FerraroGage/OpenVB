@@ -7,13 +7,22 @@ use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
-use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, errors::Error, formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint};
+use symphonia::core::{
+    audio::SampleBuffer,
+    codecs::DecoderOptions,
+    errors::Error,
+    formats::{FormatOptions, SeekMode, SeekTo},
+    io::MediaSourceStream,
+    meta::MetadataOptions,
+    probe::Hint,
+    units::Time,
+};
 
 fn short(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// Play an audio file through once.
+/// Play an audio file, obeying the player buttons. Returns when it reaches the end.
 pub fn play_file(path: &str, patch: &Patch, stop: &Stop) -> Result<(), String> {
     let file = File::open(path).map_err(|_| "File not found".to_string())?;
     let mut hint = Hint::new();
@@ -27,16 +36,32 @@ pub fn play_file(path: &str, patch: &Patch, stop: &Stop) -> Result<(), String> {
     let mut format = probed.format;
     let track = format.tracks().iter().find(|t| t.codec_params.sample_rate.is_some()).ok_or("No sound in this file")?;
     let (id, rate) = (track.id, track.codec_params.sample_rate.unwrap_or(48000));
+    let frames = track.codec_params.n_frames.unwrap_or(0);
     let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(bad)?;
     let period = rate as usize / 100;
     let mut tx = patch.input(rate, period, true);
     let ahead = period * 6;
     let size = tx.buffer().capacity();
     let mut samples: Option<SampleBuffer<f32>> = None;
-    while !stop.now() {
+    let player = patch.player();
+    player.length.set(frames as f32 / rate as f32);
+    let (mut base, mut sent) = (0f32, 0u64);
+    'packets: while !stop.now() {
+        if let Some(to) = player.jump() {
+            // Jumping past the end just means the end.
+            let time = Time::from(to.min((player.length.get() - 0.1).max(0.0)) as f64);
+            if format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(id) }).is_ok() {
+                (base, sent) = (to, 0);
+            }
+            decoder.reset();
+        }
         let packet = match format.next_packet() {
             Ok(p) if p.track_id() == id => p,
             Ok(_) => continue,
+            Err(_) if player.repeat.load(Relaxed) && sent > 0 => {
+                player.jump_to(0.0);
+                continue;
+            }
             Err(_) => break,
         };
         let audio = match decoder.decode(&packet) {
@@ -53,14 +78,19 @@ pub fn play_file(path: &str, patch: &Patch, stop: &Stop) -> Result<(), String> {
         s.copy_interleaved_ref(audio);
         for f in s.samples().chunks_exact(spec.channels.count()) {
             // Stay a little ahead of the mixer, no more.
-            while size - tx.slots() > ahead {
+            while size - tx.slots() > ahead || player.pause.load(Relaxed) {
                 if stop.now() {
                     return Ok(());
+                }
+                if player.asked() {
+                    continue 'packets;
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }
             let _ = tx.push([f[0], *f.get(1).unwrap_or(&f[0])]);
+            sent += 1;
         }
+        player.at.set(base + sent as f32 / rate as f32);
     }
     // Let the end play out before the queue is dropped.
     let end = Instant::now() + Duration::from_millis(200);
@@ -281,5 +311,47 @@ mod tests {
             j.extend(&junk);
             let _ = net_parse(&j, "");
         }
+    }
+
+    #[test]
+    fn player_plays_pauses_jumps_and_stops() {
+        use crate::engine::*;
+        use std::sync::Arc;
+        let path = std::env::temp_dir().join("openvb_player_test.wav");
+        let mut bytes = wav_head(48000, 48000 * 6 * 3).to_vec();
+        for i in 0..48000 * 3 {
+            // The level says which second is playing.
+            let s = ((0.1 + (i / 48000) as f32 * 0.2) * 8388607.0) as i32;
+            for _ in 0..2 {
+                bytes.extend(&s.to_le_bytes()[..3]);
+            }
+        }
+        std::fs::write(&path, bytes).unwrap();
+        let sh = Arc::new(Shared::default());
+        sh.strips[0].wires.store(straight(1), Relaxed);
+        sh.players[0].pause.store(true, Relaxed);
+        sh.in_slots[0].set(Source::File(path.display().to_string()));
+        let mut e = Engine::start(sh.clone());
+        let nap = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let p = &sh.players[0];
+        nap(400);
+        assert!(p.at.get() < 0.01 && (p.length.get() - 3.0).abs() < 0.01, "starts paused");
+        p.pause.store(false, Relaxed);
+        nap(500);
+        assert!(p.at.get() > 0.2);
+        p.jump_to(2.2);
+        nap(300);
+        sh.strips[0].meter[0].take();
+        nap(150);
+        let level = sh.strips[0].meter[0].take();
+        assert!((level - 0.5).abs() < 0.02, "{level}");
+        nap(1500);
+        assert!(p.pause.load(Relaxed), "stops at the end");
+        p.jump_to(0.0);
+        p.pause.store(false, Relaxed);
+        nap(400);
+        assert!(p.at.get() > 0.1 && p.at.get() < 1.0, "plays again");
+        e.stop();
+        let _ = std::fs::remove_file(path);
     }
 }

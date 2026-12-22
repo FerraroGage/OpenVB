@@ -157,6 +157,26 @@ impl Line {
     }
 }
 
+/// Takes the middle out of a stereo song, which is usually where the singer is.
+#[derive(Default)]
+pub struct Center {
+    low: [f32; 2],
+}
+
+impl Center {
+    /// `keep_bass` puts the low end back, since bass and drums sit in the middle too.
+    pub fn run(&mut self, buf: &mut [[f32; 2]], rate: f32, keep_bass: bool) {
+        let a = 1.0 - (-std::f32::consts::TAU * 180.0 / rate).exp();
+        for f in buf {
+            let (mid, side) = ((f[0] + f[1]) * 0.5, (f[0] - f[1]) * 0.7);
+            self.low[0] += (mid - self.low[0]) * a;
+            self.low[1] += (self.low[0] - self.low[1]) * a;
+            let bass = if keep_bass { self.low[1] } else { 0.0 };
+            *f = [side + bass, bass - side];
+        }
+    }
+}
+
 /// Eight delay lines that feed each other, which smears a sound into a room.
 pub struct Reverb {
     lines: [Line; 8],
@@ -312,6 +332,19 @@ mod tests {
         for i in 960..9600 {
             assert!((b[i][0] - a[i - 960][0]).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn center_cut_drops_the_singer_and_keeps_the_rest() {
+        let tone = |f: f32, right: f32, keep: bool| {
+            let mut b: Vec<[f32; 2]> = (0..48000).map(|i| (std::f32::consts::TAU * f * i as f32 / 48000.0).sin() * 0.3).map(|v| [v, v * right]).collect();
+            Center::default().run(&mut b, 48000.0, keep);
+            rms(&b[24000..]) / 0.212
+        };
+        assert!(tone(1000.0, 1.0, false) < 0.001);
+        assert!(tone(1000.0, 1.0, true) < 0.05);
+        assert!(tone(50.0, 1.0, true) > 0.8);
+        assert!(tone(1000.0, 0.0, false) > 0.6);
     }
 
     #[test]

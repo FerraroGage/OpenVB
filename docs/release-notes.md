@@ -7,8 +7,10 @@ New:
 - Connect to Windows: OpenVB can be the PC's speakers and mic, and follows when you plug in a headset (needs a virtual cable)
 - Noise removal with eight choices, or load your own model
 - Limiter, reverb, echo and a six-band EQ on each source
-- EQ, mono, delay and WAV recording on each output
-- Sound files and VBAN network streams as sources
+- Center cut and karaoke, and a separate level from each source to each output
+- EQ, mono, delay, reverb and echo on each output
+- WAV recording of any source or output
+- Sound files with play, pause, repeat and jump, and VBAN network streams
 - A wiring page that connects left and right separately
 - Settings page with looks, presets, shortcuts and hold-to-talk
 - Tray icon and start with Windows

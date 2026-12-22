@@ -145,7 +145,18 @@ impl Window {
                     // Solo has no button in the simple view, so don't leave one stuck on.
                     sh.strips.iter().for_each(|s| s.solo.store(false, Relaxed));
                 }
+                if !self.set.open {
+                    self.preset_menu(ui);
+                }
                 ui.add_space(12.0);
+                let on_tape: Vec<String> = (0..TAPES)
+                    .filter(|&k| sh.recording[k].load(Relaxed))
+                    .map(|k| if k < OUTS { self.config.outs[k].name.clone() } else { short_source(&sh.in_slots[k - OUTS].get()) })
+                    .collect();
+                if !on_tape.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(format!("Recording {}", on_tape.join(", "))).color(th().hot)).truncate());
+                    return;
+                }
                 let mut msg = sh.message.lock().unwrap();
                 if msg.is_empty() {
                     self.note_at = Instant::now();
@@ -195,6 +206,56 @@ impl Window {
     }
 
     /// Quiet unless something needs attention; the advanced view always says what's going on.
+    /// The line under a source's name, or player buttons if it's a file.
+    pub fn source_note(&self, ui: &mut Ui, i: usize, tuned: bool) {
+        let sh = &self.engine.shared;
+        let status = sh.in_slots[i].status();
+        if !matches!(sh.in_slots[i].get(), Source::File(_)) || matches!(status, Status::Waiting(_)) {
+            return self.note(ui, &status, tuned);
+        }
+        let p = &sh.players[i];
+        let (at, len) = (p.at.get(), p.length.get());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if icon(ui, "Back to the start", |g, c, ink| {
+                g.rect_filled(Rect::from_center_size(c - vec2(5.0, 0.0), vec2(2.0, 10.0)), 0.0, ink);
+                g.add(egui::Shape::convex_polygon(vec![c + vec2(-3.0, 0.0), c + vec2(5.0, -5.0), c + vec2(5.0, 5.0)], ink, Stroke::NONE));
+            }) {
+                p.jump_to(0.0);
+            }
+            let paused = p.pause.load(Relaxed);
+            if icon(ui, if paused { "Play" } else { "Pause" }, |g, c, ink| {
+                if paused {
+                    g.add(egui::Shape::convex_polygon(vec![c + vec2(-4.0, -6.0), c + vec2(6.0, 0.0), c + vec2(-4.0, 6.0)], ink, Stroke::NONE));
+                } else {
+                    for x in [-3.5, 3.5] {
+                        g.rect_filled(Rect::from_center_size(c + vec2(x, 0.0), vec2(3.0, 11.0)), 0.0, ink);
+                    }
+                }
+            }) {
+                // At the end, play means start over.
+                if paused && status == Status::Off {
+                    p.jump_to(0.0);
+                }
+                p.pause.store(!paused, Relaxed);
+            }
+            if toggle(ui, vec2(ui.available_width().min(60.0), 22.0), "Repeat", p.repeat.load(Relaxed), th().accent).clicked() {
+                p.repeat.fetch_xor(true, Relaxed);
+            }
+        });
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click_and_drag());
+        let g = ui.painter();
+        g.rect_filled(r, 2.0, th().well);
+        if len > 0.0 {
+            g.rect_filled(r.with_max_x(r.left() + r.width() * (at / len).clamp(0.0, 1.0)), 2.0, th().accent.gamma_multiply(0.45));
+        }
+        let clock = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
+        g.text(r.center(), Align2::CENTER_CENTER, format!("{} / {}", clock(at), clock(len)), plain(12.0), th().text);
+        if let (true, Some(m)) = (resp.clicked() || resp.drag_stopped(), resp.interact_pointer_pos()) {
+            p.jump_to((m.x - r.left()) / r.width() * len);
+        }
+    }
+
     pub fn note(&self, ui: &mut Ui, s: &Status, tuned: bool) {
         if self.config.advanced || matches!(s, Status::Waiting(_)) {
             status(ui, s);
@@ -204,7 +265,7 @@ impl Window {
     }
     pub fn tuned(&self, i: usize) -> bool {
         let c = &self.config.strips[i];
-        [c.low, c.mid, c.high, c.gate, c.comp, c.pan, c.denoise, c.limit, c.reverb, c.echo].iter().any(|v| v.abs() > 0.02) || c.mono
+        [c.low, c.mid, c.high, c.gate, c.comp, c.pan, c.denoise, c.limit, c.reverb, c.echo].iter().any(|v| v.abs() > 0.02) || c.mono || c.center != 0
     }
 
     pub fn source_menu(&mut self, ui: &mut Ui, i: usize, devices: &Devices, apps: &[App]) {
@@ -222,6 +283,11 @@ impl Window {
             let remove = ui.button("Remove this source").clicked();
             if src != Source::None && ui.button("Fine-tune this source").clicked() {
                 self.tune = Some(i);
+                ui.close();
+            }
+            let rec = sh.recording[OUTS + i].load(Relaxed);
+            if src != Source::None && ui.button(if rec { "Stop recording" } else { "Record this source" }).clicked() {
+                self.engine.record(OUTS + i, &short_source(&src));
                 ui.close();
             }
             head(ui, "Microphones and inputs");
@@ -244,6 +310,7 @@ impl Window {
             head(ui, "Other");
             if ui.button("Play a sound file").clicked() {
                 pick = shell::open_sound().map(|p| Source::File(p.display().to_string()));
+                sh.players[i].pause.store(false, Relaxed);
                 ui.close();
             }
             ui.horizontal(|ui| {
@@ -326,10 +393,10 @@ impl Window {
 
     fn strip(&mut self, ui: &mut Ui, i: usize, devices: &Devices, apps: &[App]) {
         let sh = self.engine.shared.clone();
-        let (p, slot) = (&sh.strips[i], &sh.in_slots[i]);
+        let p = &sh.strips[i];
         self.source_menu(ui, i, devices, apps);
         let tuned = self.tuned(i);
-        self.note(ui, &slot.status(), tuned);
+        self.source_note(ui, i, tuned);
         ui.add_space(2.0);
         let adv = self.config.advanced;
         if adv {
@@ -396,8 +463,8 @@ impl Window {
             if draw(ui, vec2(w, h), "Mono", p.mono.load(Relaxed), th().accent).clicked() {
                 p.mono.fetch_xor(true, Relaxed);
             }
-            let used = p.delay_ms.get() > 0.0 || p.eq.lock().unwrap().iter().any(|b| b.on);
-            if draw(ui, vec2(w, h), "EQ", used, th().accent).on_hover_text("EQ and delay for this output").clicked() {
+            let used = p.delay_ms.get() > 0.0 || p.reverb.get() > 0.0 || p.echo.get() > 0.0 || p.eq.lock().unwrap().iter().any(|b| b.on);
+            if draw(ui, vec2(w, h), "EQ", used, th().accent).on_hover_text("EQ, delay, reverb and echo for this output").clicked() {
                 self.sound = if self.sound == Some(o) { None } else { Some(o) };
             }
         });
@@ -580,6 +647,15 @@ pub fn toggle(ui: &mut Ui, size: egui::Vec2, text: &str, on: bool, color: Color3
     let x = (r.center().x - galley.size().x / 2.0).max(r.left() + 2.0);
     g.galley(pos2(x, r.center().y - galley.size().y / 2.0), galley, th().text);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn icon(ui: &mut Ui, name: &str, draw: impl FnOnce(&egui::Painter, egui::Pos2, Color32)) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(28.0, 22.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    let hot = resp.hovered() || resp.has_focus();
+    ui.painter().rect(r, 2.0, th().well, Stroke::new(1.0, if hot { th().dim } else { th().edge }), egui::StrokeKind::Inside);
+    draw(ui.painter(), r.center(), if hot { th().text } else { th().dim });
+    resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 fn flag(ui: &mut Ui, size: egui::Vec2, text: &str, v: &AtomicBool, color: Color32) {

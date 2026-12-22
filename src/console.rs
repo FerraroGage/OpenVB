@@ -156,7 +156,7 @@ impl Window {
         let p = &sh.strips[i];
         self.source_menu(ui, i, devices, apps);
         let (tuned, adv, outs) = (self.tuned(i), self.config.advanced, self.outputs());
-        self.note(ui, &sh.in_slots[i].status(), tuned);
+        self.source_note(ui, i, tuned);
         if adv {
             let w = ui.available_width() / 3.0;
             ui.spacing_mut().item_spacing.x = 0.0;

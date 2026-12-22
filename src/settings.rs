@@ -379,6 +379,25 @@ impl Window {
         }
     }
 
+    /// Switch presets straight from the top bar.
+    pub fn preset_menu(&mut self, ui: &mut Ui) {
+        let list = self.set.presets.get_or_insert_with(config::presets).clone();
+        if list.is_empty() {
+            return;
+        }
+        let mut pick = None;
+        egui::ComboBox::from_id_salt("quick presets").width(90.0).selected_text("Presets").show_ui(ui, |ui| {
+            for n in &list {
+                if ui.selectable_label(false, n).clicked() {
+                    pick = config::preset_path(n);
+                }
+            }
+        });
+        if let Some(c) = pick.and_then(|p| self.config.open(&p)) {
+            self.load_mixer(c);
+        }
+    }
+
     fn write_preset(&mut self, name: &str) {
         self.config.capture(&self.engine.shared);
         let ok = config::preset_path(name).is_some_and(|p| self.config.save_as(&p));
@@ -620,6 +639,27 @@ impl Window {
                     small(ui, "React", &mut f.even_attack, 0.1, 100.0, " ms");
                     small(ui, "Let go", &mut f.even_release, 10.0, 1000.0, " ms");
                 });
+                section(ui, "Center of the stereo");
+                ui.horizontal(|ui| {
+                    for (k, n, tip) in [
+                        (0, "Keep", "No change"),
+                        (1, "Cut", "Removes whatever is dead center, usually the singer or announcer"),
+                        (2, "Karaoke", "Cuts the center but keeps the bass and drums"),
+                    ] {
+                        if toggle(ui, vec2(92.0, 26.0), n, p.center.load(Relaxed) == k, th().accent).on_hover_text(tip).clicked() {
+                            p.center.store(k, Relaxed);
+                        }
+                    }
+                });
+                section(ui, "Level to each output");
+                ui.horizontal_wrapped(|ui| {
+                    for o in self.outputs() {
+                        let mut v = p.send_db[o].get();
+                        ui.label(egui::RichText::new(&self.config.outs[o].name).color(th().dim));
+                        ui.add_enabled(p.goes_to(o), egui::DragValue::new(&mut v).range(-60.0..=12.0).speed(0.1).suffix(" dB").max_decimals(1));
+                        p.send_db[o].set(v);
+                    }
+                });
                 section(ui, "Reverb and echo");
                 ui.horizontal(|ui| {
                     percent(ui, "Reverb", &p.reverb);
@@ -672,6 +712,13 @@ impl Window {
                     ui.add(egui::DragValue::new(&mut d).range(0.0..=500.0).speed(0.5).suffix(" ms").max_decimals(1))
                         .on_hover_text("Holds this output back to line it up with a slower one, such as Bluetooth");
                     p.delay_ms.set(d);
+                    ui.add_space(12.0);
+                    for (n, a) in [("Reverb", &p.reverb), ("Echo", &p.echo)] {
+                        let mut v = a.get() * 100.0;
+                        ui.label(n);
+                        ui.add(egui::DragValue::new(&mut v).range(0.0..=100.0).speed(0.5).suffix("%").max_decimals(0));
+                        a.set(v / 100.0);
+                    }
                     ui.add_space(12.0);
                     if ui.button("Reset EQ").clicked() {
                         bands = flat_eq();
