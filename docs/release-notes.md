@@ -13,6 +13,8 @@ New since 0.4.0:
 - EQ button on every channel in every layout
 - Program icons on sources, volume tiles and the wire map, and icons on PC sound showing what's making noise
 - Semi-compact layout, with the slider right on the level bar
+- Closing the window keeps OpenVB running next to the clock. Right-click its icon to quit, or change this in Settings
+- An Update button shows up when there's a new version, and installs it in one click
 
 Fixed:
 

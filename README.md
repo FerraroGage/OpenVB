@@ -8,9 +8,12 @@ all PC sound, files, network) into up to eight outputs.
 If something breaks, open an issue with a screenshot of the Advanced view.
 
 Download `OpenVB-...-setup.exe` from [Releases](../../releases) and run it. It installs just for you, so it
-doesn't need an admin password. To update, run the new setup. To remove it, use Windows Settings, then Apps. Prefer not to install? Take the zip and run `openvb.exe` from anywhere.
+doesn't need an admin password. When there's a new version, an **Update** button appears at the top. To remove it, use Windows Settings, then Apps. Prefer not to install? Take the zip and run `openvb.exe` from anywhere.
 Windows may warn that the publisher is unknown, because the file isn't signed. Settings save to
 `%APPDATA%\OpenVB\settings.json`.
+
+Closing the window leaves OpenVB running next to the clock. Right-click its icon there to quit, or change this in
+Settings, under Windows.
 
 ## Using it
 
@@ -51,7 +54,7 @@ left them. Closing one puts its part back in the main window.
 - **Looks**: four layouts (Console, Channels, Semi-compact, Compact), four light themes, five dark ones and an accent color. It follows Windows' light
   or dark mode unless you pick one. Save your own.
 - **Presets**: save and load the whole mixer, or give one source a ready-made sound.
-- **Windows**: make OpenVB the PC's speakers and mic, start with Windows, hide by the clock.
+- **Windows**: make OpenVB the PC's speakers and mic, start with Windows, what the X button does, and updates.
 - **Shortcuts**: mute or hold-to-talk keys that work inside any program.
 - **Wiring**: connect left and right separately, any plug to any plug. Scroll on a wire to set its level.
 - **Audio**: delay, dropouts and restarting the devices.

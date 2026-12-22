@@ -50,7 +50,10 @@ pub struct Window {
     net_host: String,
     net_name: String,
     note_at: Instant,
-    frames: u32,
+    /// Frames left until the window hides by the clock.
+    hiding: u8,
+    /// Hidden by the clock, or about to be.
+    tucked: bool,
     _tray: shell::Tray,
     load: f32,
     load_at: Instant,
@@ -118,6 +121,8 @@ impl Window {
         let config = Config::load();
         config.apply(&shared);
         crate::media::start(shared.clone());
+        shared.no_updates.store(config.no_updates, Relaxed);
+        crate::update::start(shared.clone());
         let shown = config.theme(cc.egui_ctx.system_theme() == Some(egui::Theme::Light));
         crate::theme::apply(&cc.egui_ctx, shown, config.accent);
         Self {
@@ -149,7 +154,8 @@ impl Window {
             net_host: String::new(),
             net_name: "Stream1".into(),
             note_at: Instant::now(),
-            frames: 0,
+            hiding: if std::env::args().any(|a| a == "--hidden") { 3 } else { 0 },
+            tucked: false,
             _tray: shell::tray(&cc.egui_ctx),
             load: 0.0,
             load_at: Instant::now(),
@@ -189,6 +195,7 @@ impl Window {
                     self.windows_menu(ui);
                     self.preset_menu(ui);
                 }
+                self.update_button(ui);
                 ui.add_space(12.0);
                 let on_tape: Vec<String> = (0..TAPES)
                     .filter(|&k| sh.recording[k].load(Relaxed))
@@ -214,6 +221,25 @@ impl Window {
                 ui.add(egui::Label::new(egui::RichText::new(line).color(th().dim)).truncate());
             });
         });
+    }
+
+    /// Only there when there's a newer version, or while it's coming in.
+    fn update_button(&mut self, ui: &mut Ui) {
+        use crate::update::State;
+        let sh = self.engine.shared.clone();
+        let now = sh.update.lock().unwrap().clone();
+        match now {
+            State::Ready(r) => {
+                let tip = format!("OpenVB {} is out. This installs it and opens OpenVB again. Sound stops for a few seconds.", r.version);
+                if toggle(ui, vec2(84.0, 26.0), "Update", true, th().flow).on_hover_text(tip).clicked() {
+                    crate::update::install(&sh, r);
+                }
+            }
+            State::Getting(k) => {
+                toggle(ui, vec2(112.0, 26.0), &format!("Updating {:.0}%", k * 100.0), false, th().accent);
+            }
+            _ => {}
+        }
     }
 
     pub fn restyle(&mut self, ctx: &egui::Context) {
@@ -1034,17 +1060,22 @@ fn channel(ui: &mut Ui, foot: f32, gain: &AtomicF32, m: &Meter, muted: bool) {
 
 impl eframe::App for Window {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        self.frames = self.frames.saturating_add(1);
-        if self.frames == 3 && std::env::args().any(|a| a == "--hidden") {
-            shell::hide();
-        }
-        if ctx.input(|i| i.viewport().close_requested()) && self.config.tray && self._tray.is_some() && !shell::QUIT.load(Relaxed) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.config.quit_on_close && self._tray.is_some() && !shell::QUIT.load(Relaxed) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            shell::hide();
+            self.hiding = 3;
+        }
+        // The extra windows close first. They can't once this one is gone.
+        if self.hiding > 0 {
+            self.hiding -= 1;
+            if self.hiding == 0 {
+                shell::hide();
+            }
+            ctx.request_repaint();
         }
         // The other windows keep going while this one is minimized.
         let away = self.config.panes.is_empty() && ctx.input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
-        let hidden = shell::HIDDEN.load(Relaxed) || away;
+        self.tucked = self.hiding > 0 || shell::hidden();
+        let hidden = self.tucked || away;
         self.engine.shared.visible.store(!hidden, Relaxed);
         ctx.request_repaint_after(Duration::from_millis(if hidden { 500 } else { 33 }));
 
@@ -1124,7 +1155,10 @@ impl eframe::App for Window {
             egui::CentralPanel::default().frame(pad).show(ui, |ui| self.welcome_page(ui, &devices));
             return;
         }
-        if !shell::HIDDEN.load(Relaxed) {
+        if self.tucked {
+            // Next time they open where they were left, not where they first opened.
+            self.born.clear();
+        } else {
             self.show_panes(ui.ctx());
         }
         if self.set.open {

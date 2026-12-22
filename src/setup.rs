@@ -38,6 +38,11 @@ pub fn wanted() -> Option<Job> {
     (name.contains("setup") || std::env::args().any(|a| a == "--install")).then_some(Job::Install)
 }
 
+/// Is this the installed copy, rather than one run from a zip or a download?
+pub fn is_installed_copy() -> bool {
+    os::is_installed_copy()
+}
+
 fn work(job: Job, o: Options, say: Report) -> Result<(), String> {
     match job {
         Job::Install => os::install(o, say),
@@ -50,7 +55,12 @@ pub fn run(job: Job) -> eframe::Result {
         return Ok(());
     }
     if std::env::args().any(|a| a == "--silent") {
-        let ok = work(job, Options { desktop: true, startup: false, settings: false }, &|_, _| {}).is_ok();
+        // An update keeps things as they are: no new desktop shortcut if it was thrown away.
+        let update = std::env::args().any(|a| a == "--reopen");
+        let ok = work(job, Options { desktop: !update, startup: false, settings: false }, &|_, _| {}).is_ok();
+        if update {
+            os::open();
+        }
         std::process::exit(if ok { 0 } else { 1 });
     }
     let options = eframe::NativeOptions {
@@ -283,6 +293,12 @@ mod os {
         exe().is_ok_and(|e| e.exists())
     }
 
+    pub fn is_installed_copy() -> bool {
+        match (std::env::current_exe(), exe()) {
+            (Ok(me), Ok(e)) => me.to_string_lossy().to_lowercase() == e.to_string_lossy().to_lowercase(),
+            _ => false,
+        }
+    }
     pub fn open() {
         if let Ok(e) = exe() {
             let _ = std::process::Command::new(e).spawn();
@@ -426,6 +442,9 @@ mod os {
     use super::{Options, Report};
     pub fn installed() -> bool {
         std::env::args().any(|a| a == "--update")
+    }
+    pub fn is_installed_copy() -> bool {
+        true
     }
     pub fn open() {}
     pub fn moved_aside() -> bool {

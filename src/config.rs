@@ -154,8 +154,10 @@ pub struct Config {
     pub latency: Latency,
     pub shortcuts: Vec<Shortcut>,
     pub link: Link,
-    /// Closing the window hides it by the clock instead of quitting.
-    pub tray: bool,
+    /// Closing the window quits, instead of leaving OpenVB running by the clock.
+    pub quit_on_close: bool,
+    /// Never look for new versions.
+    pub no_updates: bool,
     /// The welcome screen has been answered.
     pub greeted: bool,
     /// Where the boxes sit on the wiring page: sources first, then outputs.
@@ -188,7 +190,8 @@ impl Default for Config {
             latency: Latency::Balanced,
             shortcuts: vec![],
             link: Link::default(),
-            tray: false,
+            quit_on_close: false,
+            no_updates: false,
             greeted: false,
             map: vec![],
         }
@@ -311,7 +314,8 @@ impl Config {
         let mut c: Self = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
         c.tidy();
         (c.look, c.mode, c.dark, c.light, c.accent, c.looks) = (self.look, self.mode, self.dark, self.light, self.accent, self.looks.clone());
-        (c.advanced, c.tray, c.link, c.latency) = (self.advanced, self.tray, self.link.clone(), self.latency);
+        (c.advanced, c.quit_on_close, c.link, c.latency) = (self.advanced, self.quit_on_close, self.link.clone(), self.latency);
+        c.no_updates = self.no_updates;
         (c.greeted, c.map, c.eqs, c.panes) = (true, self.map.clone(), self.eqs.clone(), self.panes.clone());
         Some(c)
     }

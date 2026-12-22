@@ -494,11 +494,42 @@ impl Window {
         if switch(ui, starts, "Start with Windows", "Opens hidden, next to the clock", true) {
             shell::start_with_windows(!starts);
             self.set.starts = None;
-            self.config.tray = self.config.tray || !starts;
         }
-        if switch(ui, self.config.tray, "Keep running when closed", "The X button hides OpenVB next to the clock. Right-click the icon to quit.", true) {
-            self.config.tray = !self.config.tray;
+        if switch(ui, !self.config.quit_on_close, "Keep running when closed", "The X button hides OpenVB next to the clock. Right-click the icon there to quit.", true) {
+            self.config.quit_on_close = !self.config.quit_on_close;
         }
+        section(ui, "Updates");
+        if switch(ui, !self.config.no_updates, "Look for new versions", "Checks GitHub now and then. Nothing installs until you press Update.", true) {
+            self.config.no_updates = !self.config.no_updates;
+            self.engine.shared.no_updates.store(self.config.no_updates, Relaxed);
+        }
+        self.update_line(ui);
+    }
+
+    /// This version, whether there's a newer one, and a way to look now.
+    fn update_line(&mut self, ui: &mut Ui) {
+        use crate::update::State;
+        let sh = self.engine.shared.clone();
+        let now = sh.update.lock().unwrap().clone();
+        let (text, ink) = match &now {
+            State::Idle => (String::new(), th().dim),
+            State::Checking => ("Checking...".into(), th().dim),
+            State::Current => ("You have the newest version".into(), th().flow),
+            State::Ready(r) => (format!("Version {} is out", r.version), th().flow),
+            State::Getting(k) => (format!("Downloading, {:.0}%", k * 100.0), th().dim),
+            State::Failed(e) => (e.clone(), th().warm),
+        };
+        ui.horizontal(|ui| {
+            ui.label(format!("OpenVB {}", env!("CARGO_PKG_VERSION")));
+            if let State::Ready(r) = now {
+                if toggle(ui, vec2(100.0, 26.0), "Update now", true, th().accent).clicked() {
+                    crate::update::install(&sh, r);
+                }
+            } else if toggle(ui, vec2(100.0, 26.0), "Check now", false, th().accent).clicked() {
+                crate::update::check(&sh);
+            }
+            ui.label(egui::RichText::new(text).color(ink));
+        });
     }
 
     /// The switches, and which real devices sit behind them.

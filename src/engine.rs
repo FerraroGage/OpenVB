@@ -401,6 +401,8 @@ pub struct Shared {
     /// What other programs say they're playing, and buttons pressed for them.
     pub media: Mutex<Vec<crate::media::Media>>,
     pub media_asks: Mutex<Vec<crate::media::Ask>>,
+    pub update: Mutex<crate::update::State>,
+    pub no_updates: AtomicBool,
     /// Each program's own icon, by lowercase file name. None means it has none.
     pub icons: Mutex<std::collections::HashMap<String, Option<Arc<crate::media::Art>>>>,
     /// Only look for playing media while someone is looking.

@@ -21,6 +21,7 @@ mod setup;
 mod shell;
 mod theme;
 mod ui;
+mod update;
 mod welcome;
 mod wiring;
 

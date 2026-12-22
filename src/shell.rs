@@ -6,7 +6,6 @@ use std::sync::atomic::Ordering::Relaxed;
 
 /// Set when the tray menu asks to quit, so closing isn't mistaken for hiding.
 pub static QUIT: AtomicBool = AtomicBool::new(false);
-pub static HIDDEN: AtomicBool = AtomicBool::new(false);
 
 #[cfg(windows)]
 mod os {
@@ -17,7 +16,9 @@ mod os {
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
     use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
     use windows::Win32::System::Threading::{CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE};
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, PostMessageW, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW, WM_CLOSE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW, WM_CLOSE,
+    };
 
     const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
     const NAME: PCWSTR = w!("OpenVB");
@@ -30,17 +31,20 @@ mod os {
 
     pub fn hide() {
         if let Some(h) = window() {
-            HIDDEN.store(true, Relaxed);
             unsafe {
                 let _ = ShowWindow(h, SW_HIDE);
             }
         }
     }
 
+    /// Ask Windows itself, since another copy starting up can bring this window back.
+    pub fn hidden() -> bool {
+        window().is_some_and(|h| unsafe { !IsWindowVisible(h).as_bool() })
+    }
+
     /// Bring the window back. Returns false if there isn't one.
     pub fn show() -> bool {
         let Some(h) = window() else { return false };
-        HIDDEN.store(false, Relaxed);
         unsafe {
             let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
             let _ = SetForegroundWindow(h);
@@ -160,6 +164,9 @@ mod os {
     pub fn save_preset(name: &str) -> Option<PathBuf> {
         rfd::FileDialog::new().add_filter("OpenVB preset", &["json"]).set_file_name(format!("{name}.json")).save_file()
     }
+    pub fn open_page(url: &str) {
+        let _ = std::process::Command::new("explorer").arg(url).spawn();
+    }
     pub fn open_folder(p: &std::path::Path) {
         let _ = std::fs::create_dir_all(p);
         let _ = std::process::Command::new("explorer").arg(p).spawn();
@@ -170,6 +177,9 @@ mod os {
 mod os {
     use super::*;
     pub fn hide() {}
+    pub fn hidden() -> bool {
+        false
+    }
     pub fn show() -> bool {
         false
     }
@@ -197,6 +207,7 @@ mod os {
     pub fn save_preset(_: &str) -> Option<PathBuf> {
         None
     }
+    pub fn open_page(_: &str) {}
     pub fn open_folder(_: &std::path::Path) {}
 }
 
