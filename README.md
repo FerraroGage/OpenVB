@@ -8,9 +8,8 @@ or all PC sound) into up to four outputs.
 This is an early beta with very little testing on real PCs so far. If something breaks, open an
 issue with a screenshot of the Advanced view.
 
-There's no release yet. Build it with the steps below, or sign in to GitHub and take the `openvb`
-file from the latest run on the [Actions](../../actions) page. Nothing to install. Windows may warn
-that the publisher is unknown, because the file isn't signed. Settings save to `%APPDATA%\OpenVB\settings.json`.
+Download the zip from [Releases](../../releases), unzip it and run `openvb.exe`. Nothing to install.
+Windows may warn that the publisher is unknown, because the file isn't signed. Settings save to `%APPDATA%\OpenVB\settings.json`.
 
 ## Using it
 

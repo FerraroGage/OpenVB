@@ -2,6 +2,8 @@ name: build
 on: [push, pull_request]
 jobs:
   windows:
+    permissions:
+      contents: write
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,3 +14,14 @@ jobs:
         with:
           name: openvb
           path: target/release/openvb.exe
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir OpenVB
+          cp target/release/openvb.exe LICENSE README.md assets/FONT-LICENSE.txt OpenVB/
+          zip="OpenVB-${GITHUB_REF_NAME#v}-windows.zip"
+          7z a "$zip" OpenVB
+          gh release create "$GITHUB_REF_NAME" "$zip" --prerelease --title "OpenVB ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
