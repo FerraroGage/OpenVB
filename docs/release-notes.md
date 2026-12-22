@@ -1,14 +1,16 @@
-OpenVB now works without installing a separate virtual cable, as long as the PC has Steam. This is new and has had very little testing on real PCs.
+OpenVB has a new look, its own installer and a proper first-run setup. It has still had very little testing on real PCs.
 
 **To install:** download the setup file below and run it. It doesn't need an admin password. Windows may warn that the publisher is unknown, because the file isn't signed. If you'd rather not install, use the zip.
 
-**Updating from 0.2.0:** quit OpenVB before running the setup.
+**Updating from 0.3.0:** quit OpenVB before running the setup. Your settings and presets are kept.
 
-New since 0.2.0:
+New since 0.3.0:
 
-- A setup screen that sends your PC's sound and mic through OpenVB in one click, using Steam's virtual devices or VB-CABLE
-- Choose which headset and mic sit behind it
-- A proper installer, with a Start menu entry and a clean uninstall
+- Four light themes and five dark ones, matching Windows' light or dark mode by default
+- OpenVB's own title bar, so the whole window is one color, and a new logo
+- A new installer with a desktop shortcut, start with Windows, updating and removal
+- A four-step setup on first run: pick a look, pick your headset and mic with a live meter and a test sound, connect to Windows, and a few tips
+- A warning if Voicemeeter is open while you connect to Windows
 
 What's in OpenVB:
 

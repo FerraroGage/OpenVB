@@ -26,6 +26,10 @@ pub struct Window {
     app_peak: std::collections::HashMap<String, f32>,
     fitted: Option<(usize, usize, Look, bool, bool)>,
     pub set: settings::State,
+    pub welcome: crate::welcome::State,
+    /// The theme on screen now, after following Windows.
+    pub shown: crate::theme::Theme,
+    pub logo: egui::TextureHandle,
     /// Which output has its sound window open.
     pub sound: Option<usize>,
     /// Which source has its fine-tune window open.
@@ -64,42 +68,46 @@ impl Meter {
     }
 }
 
+/// Fonts, spacing and corners. Colors come from the theme.
+pub fn style(ctx: &egui::Context) {
+    let mut f = egui::FontDefinitions::empty();
+    for (n, b) in [("m", &include_bytes!("../assets/IBMPlexSansCondensed-Medium.ttf")[..]), ("b", &include_bytes!("../assets/IBMPlexSansCondensed-SemiBold.ttf")[..])] {
+        f.font_data.insert(n.into(), Arc::new(egui::FontData::from_static(b)));
+    }
+    f.families.insert(FontFamily::Proportional, vec!["m".into()]);
+    f.families.insert(FontFamily::Monospace, vec!["m".into()]);
+    f.families.insert(FontFamily::Name("bold".into()), vec!["b".into()]);
+    ctx.set_fonts(f);
+    ctx.all_styles_mut(|s| {
+        for f in s.text_styles.values_mut() {
+            *f = plain(14.0);
+        }
+        s.spacing.item_spacing = vec2(6.0, 5.0);
+        s.spacing.button_padding = vec2(8.0, 4.0);
+        s.interaction.tooltip_delay = 0.35;
+        let v = &mut s.visuals;
+        v.popup_shadow = egui::Shadow::NONE;
+        v.window_shadow = egui::Shadow::NONE;
+        let r = egui::CornerRadius::same(6);
+        v.window_corner_radius = r;
+        v.menu_corner_radius = r;
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
+            w.corner_radius = r;
+            w.expansion = 0.0;
+        }
+    });
+}
+
 impl Window {
     pub fn new(cc: &eframe::CreationContext) -> Self {
-        let mut f = egui::FontDefinitions::empty();
-        for (n, b) in [("m", &include_bytes!("../assets/IBMPlexSansCondensed-Medium.ttf")[..]), ("b", &include_bytes!("../assets/IBMPlexSansCondensed-SemiBold.ttf")[..])]
-        {
-            f.font_data.insert(n.into(), Arc::new(egui::FontData::from_static(b)));
-        }
-        f.families.insert(FontFamily::Proportional, vec!["m".into()]);
-        f.families.insert(FontFamily::Monospace, vec!["m".into()]);
-        f.families.insert(FontFamily::Name("bold".into()), vec!["b".into()]);
-        cc.egui_ctx.set_fonts(f);
-        cc.egui_ctx.set_theme(egui::Theme::Dark);
-        cc.egui_ctx.all_styles_mut(|s| {
-            for f in s.text_styles.values_mut() {
-                *f = plain(14.0);
-            }
-            s.spacing.item_spacing = vec2(6.0, 5.0);
-            s.spacing.button_padding = vec2(8.0, 4.0);
-            s.interaction.tooltip_delay = 0.35;
-            let v = &mut s.visuals;
-            v.popup_shadow = egui::Shadow::NONE;
-            v.window_shadow = egui::Shadow::NONE;
-            let r = egui::CornerRadius::same(2);
-            v.window_corner_radius = r;
-            v.menu_corner_radius = r;
-            for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
-                w.corner_radius = r;
-                w.expansion = 0.0;
-            }
-        });
+        style(&cc.egui_ctx);
         shell::listen_for_quit(&cc.egui_ctx);
         let shared = Arc::new(Shared::default());
         shared.visible.store(true, Relaxed);
         let config = Config::load();
         config.apply(&shared);
-        crate::theme::apply(&cc.egui_ctx, config.theme, config.accent);
+        let shown = config.theme(cc.egui_ctx.system_theme() == Some(egui::Theme::Light));
+        crate::theme::apply(&cc.egui_ctx, shown, config.accent);
         Self {
             engine: Engine::start(shared),
             saved: config.clone(),
@@ -109,7 +117,10 @@ impl Window {
             out_meter: [Meter { show: [-60.0; 2], hold: -60.0, held: 0.0 }; OUTS],
             app_peak: Default::default(),
             fitted: None,
+            shown,
+            logo: crate::frame::logo(&cc.egui_ctx),
             set: Default::default(),
+            welcome: Default::default(),
             sound: None,
             tune: None,
             cleaners: vec![Default::default(); STRIPS],
@@ -131,17 +142,21 @@ impl Window {
             self.load_at = Instant::now();
         }
         ui.horizontal_centered(|ui| {
-            ui.label(egui::RichText::new("OpenVB").font(bold(21.0)));
+            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(24.0, 24.0)));
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new("OpenVB").font(bold(17.0)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::frame::buttons(ui);
+                ui.add_space(8.0);
                 if !self.config.greeted {
                     return;
                 }
-                if toggle(ui, vec2(84.0, 26.0), if self.set.open { "Done" } else { "Settings" }, self.set.open, th().text).clicked() {
+                if toggle(ui, vec2(84.0, 26.0), if self.set.open { "Done" } else { "Settings" }, self.set.open, th().accent).clicked() {
                     self.set.open = !self.set.open;
                 }
                 let plain_view = self.set.open || self.config.look == Look::Compact;
                 if !plain_view
-                    && toggle(ui, vec2(84.0, 26.0), "Advanced", self.config.advanced, th().text)
+                    && toggle(ui, vec2(84.0, 26.0), "Advanced", self.config.advanced, th().accent)
                         .on_hover_text("Tone knobs, effects, solo, EQ, recording and stats")
                         .clicked()
                 {
@@ -177,6 +192,11 @@ impl Window {
                 ui.add(egui::Label::new(egui::RichText::new(line).color(th().dim)).truncate());
             });
         });
+    }
+
+    pub fn restyle(&mut self, ctx: &egui::Context) {
+        self.shown = self.config.theme(ctx.system_theme() == Some(egui::Theme::Light));
+        crate::theme::apply(ctx, self.shown, self.config.accent);
     }
 
     /// Delay, load and dropouts in one line.
@@ -249,9 +269,9 @@ impl Window {
         });
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click_and_drag());
         let g = ui.painter();
-        g.rect_filled(r, 2.0, th().well);
+        g.rect_filled(r, crate::theme::ROUND, th().well);
         if len > 0.0 {
-            g.rect_filled(r.with_max_x(r.left() + r.width() * (at / len).clamp(0.0, 1.0)), 2.0, th().accent.gamma_multiply(0.45));
+            g.rect_filled(r.with_max_x(r.left() + r.width() * (at / len).clamp(0.0, 1.0)), crate::theme::ROUND, th().accent.gamma_multiply(0.45));
         }
         let clock = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
         g.text(r.center(), Align2::CENTER_CENTER, format!("{} / {}", clock(at), clock(len)), plain(12.0), th().text);
@@ -497,7 +517,7 @@ impl Window {
                     *peak = a.peak.max(*peak - 1.5 * dt);
                     let peak = *peak;
                     ui.push_id(&a.exe, |ui| {
-                        egui::Frame::NONE.fill(th().panel).inner_margin(8.0).show(ui, |ui| {
+                        egui::Frame::NONE.fill(th().panel).corner_radius(8.0).inner_margin(8.0).show(ui, |ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(182.0);
                                 ui.horizontal(|ui| {
@@ -509,7 +529,7 @@ impl Window {
                                 });
                                 let (r, resp) = ui.allocate_exact_size(vec2(182.0, 22.0), Sense::click_and_drag());
                                 let g = ui.painter();
-                                g.rect_filled(r, 1.0, th().well);
+                                g.rect_filled(r, crate::theme::ROUND, th().well);
                                 let x = |v: f32| r.left() + r.width() * v.clamp(0.0, 1.0);
                                 let c = if a.mute { th().edge } else { th().flow };
                                 g.rect_filled(Rect::from_min_max(r.min, pos2(x(peak * a.volume), r.bottom())), 1.0, c);
@@ -538,7 +558,7 @@ fn add_tile(ui: &mut Ui, r: Rect, what: &str) -> bool {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, what));
     let ink = if resp.hovered() || resp.has_focus() { th().text } else { th().dim };
     let g = ui.painter();
-    g.rect_stroke(r, 2.0, Stroke::new(1.0, if resp.hovered() { th().dim } else { th().edge }), egui::StrokeKind::Inside);
+    g.rect_stroke(r, crate::theme::ROUND, Stroke::new(1.0, if resp.hovered() { th().dim } else { th().edge }), egui::StrokeKind::Inside);
     let c = r.center();
     g.hline(c.x - 8.0..=c.x + 8.0, c.y, Stroke::new(2.0, ink));
     g.vline(c.x, c.y - 8.0..=c.y + 8.0, Stroke::new(2.0, ink));
@@ -640,9 +660,9 @@ pub fn toggle(ui: &mut Ui, size: egui::Vec2, text: &str, on: bool, color: Color3
     let edge = if resp.hovered() || resp.has_focus() { th().dim } else { th().edge };
     let g = ui.painter().with_clip_rect(r);
     if on {
-        g.rect_filled(r, 2.0, color);
+        g.rect_filled(r, crate::theme::ROUND, color);
     } else {
-        g.rect(r, 2.0, th().well, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+        g.rect(r, crate::theme::ROUND, th().well, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
     }
     let ink = if on { ink_on(color) } else { th().dim };
     let mut galley = g.layout_no_wrap(text.to_owned(), bold(13.0), ink);
@@ -658,7 +678,7 @@ fn icon(ui: &mut Ui, name: &str, draw: impl FnOnce(&egui::Painter, egui::Pos2, C
     let (r, resp) = ui.allocate_exact_size(vec2(28.0, 22.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let hot = resp.hovered() || resp.has_focus();
-    ui.painter().rect(r, 2.0, th().well, Stroke::new(1.0, if hot { th().dim } else { th().edge }), egui::StrokeKind::Inside);
+    ui.painter().rect(r, crate::theme::ROUND, th().well, Stroke::new(1.0, if hot { th().dim } else { th().edge }), egui::StrokeKind::Inside);
     draw(ui.painter(), r.center(), if hot { th().text } else { th().dim });
     resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -756,7 +776,7 @@ fn channel(ui: &mut Ui, foot: f32, gain: &AtomicF32, m: &Meter, muted: bool) {
     gain.set(db);
 
     let g = ui.painter();
-    g.rect_filled(r, 2.0, th().well);
+    g.rect_filled(r, crate::theme::ROUND, th().well);
     let half = r.width() / 2.0;
     for ch in 0..2 {
         let x0 = r.left() + ch as f32 * half + if ch == 1 { 0.5 } else { 0.0 };
@@ -782,7 +802,7 @@ fn channel(ui: &mut Ui, foot: f32, gain: &AtomicF32, m: &Meter, muted: bool) {
     }
     let gate = Rect::from_center_size(pos2(r.center().x, y(db)), vec2(r.width(), 18.0));
     let hot = resp.hovered() || resp.dragged();
-    g.rect(gate, 1.0, th().cap, Stroke::new(1.0, if hot { th().accent } else { th().well }), egui::StrokeKind::Outside);
+    g.rect(gate, 5.0, th().cap, Stroke::new(1.0, if hot { th().accent } else { th().well }), egui::StrokeKind::Outside);
     let t = if db <= -59.9 {
         "silent".into()
     } else {
@@ -840,8 +860,17 @@ impl eframe::App for Window {
         let devices = sh.devices.lock().unwrap().clone();
         let apps = sh.apps.lock().unwrap().clone();
 
+        let light = ui.ctx().system_theme() == Some(egui::Theme::Light);
+        if self.config.theme(light) != self.shown {
+            self.restyle(ui.ctx());
+        }
         let pad = egui::Frame::NONE.fill(th().bg).inner_margin(egui::Margin::symmetric(12, 6));
-        egui::Panel::top("head").exact_size(48.0).show_separator_line(false).frame(pad).show(ui, |ui| self.header(ui));
+        let bar = egui::Frame::NONE.fill(th().bg).inner_margin(egui::Margin { left: 14, right: 0, top: 0, bottom: 0 });
+        egui::Panel::top("head").exact_size(48.0).show_separator_line(false).frame(bar).show(ui, |ui| {
+            crate::frame::drag_area(ui);
+            self.header(ui)
+        });
+        crate::frame::edges(ui.ctx());
         let look = self.config.look;
         // Grow the window when a new column or the advanced controls need the room.
         let fit = (self.sources().len(), self.outputs().len(), look, self.config.advanced, self.set.open);
@@ -899,7 +928,7 @@ impl eframe::App for Window {
                 }
                 let r = col(x, w);
                 x += w + GAP;
-                ui.painter().rect_filled(r, 2.0, th().panel);
+                ui.painter().rect_filled(r, crate::theme::PANEL, th().panel);
                 let mut c = ui.new_child(egui::UiBuilder::new().id_salt(k).max_rect(r.shrink(9.0)));
                 c.set_clip_rect(r);
                 match (look, k < STRIPS) {

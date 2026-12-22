@@ -127,6 +127,14 @@ mod os {
             if !on {
                 let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME);
             } else if let Ok(exe) = std::env::current_exe() {
+                start_with_windows_from(&exe);
+            }
+        }
+    }
+
+    pub fn start_with_windows_from(exe: &std::path::Path) {
+        unsafe {
+            {
                 let v: Vec<u16> = format!("\"{}\" --hidden", exe.display()).encode_utf16().chain([0]).collect();
                 let _ = RegSetKeyValueW(HKEY_CURRENT_USER, RUN, NAME, REG_SZ.0, Some(v.as_ptr().cast()), v.len() as u32 * 2);
             }

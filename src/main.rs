@@ -7,19 +7,25 @@ mod console;
 mod dsp;
 mod engine;
 mod extra;
+mod frame;
 mod fx;
 mod link;
 mod resample;
 mod settings;
+mod setup;
 mod shell;
 mod theme;
 mod ui;
+mod welcome;
 mod wiring;
 
 fn main() -> eframe::Result {
     if std::env::args().any(|a| a == "--quit") {
         shell::ask_to_quit();
         return Ok(());
+    }
+    if let Some(job) = setup::wanted() {
+        return setup::run(job);
     }
     // Opening it twice would fight over the same devices, so show the one already running.
     if shell::show() {
@@ -30,6 +36,8 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap())
             .with_title("OpenVB")
+            // The app draws its own title bar.
+            .with_decorations(false)
             .with_inner_size(size)
             .with_min_inner_size(min),
         ..Default::default()

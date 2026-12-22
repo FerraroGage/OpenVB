@@ -9,7 +9,7 @@ This is an early beta with very little testing on real PCs so far. If something 
 issue with a screenshot of the Advanced view.
 
 Download `OpenVB-...-setup.exe` from [Releases](../../releases) and run it. It installs just for you, so it
-doesn't need an admin password. Prefer not to install? Take the zip and run `openvb.exe` from anywhere.
+doesn't need an admin password. To update, run the new setup. To remove it, use Windows Settings, then Apps. Prefer not to install? Take the zip and run `openvb.exe` from anywhere.
 Windows may warn that the publisher is unknown, because the file isn't signed. Settings save to
 `%APPDATA%\OpenVB\settings.json`.
 
@@ -33,7 +33,8 @@ A red line through an output button means that route would feed back, so it is o
 
 ## Settings
 
-- **Looks**: layouts, color themes and an accent color. Save your own.
+- **Looks**: three layouts, four light themes, five dark ones and an accent color. It follows Windows' light
+  or dark mode unless you pick one. Save your own.
 - **Presets**: save and load the whole mixer, or give one source a ready-made sound.
 - **Windows**: make OpenVB the PC's speakers and mic, start with Windows, hide by the clock.
 - **Shortcuts**: mute or hold-to-talk keys that work inside any program.
@@ -44,8 +45,11 @@ A red line through an output button means that route would feed back, so it is o
 
 ## Connecting it to Windows
 
-The first time OpenVB opens, **Set it up** sends the PC's sound and your mic through it. You can change
-this later in Settings, under Windows.
+![Setup on first run](docs/setup.png)
+
+The first time OpenVB opens, it asks which headset and mic you use and offers to send the PC's sound and
+your mic through it. Close Voicemeeter first, since both want to be the default device. You can change this
+later in Settings, under Windows.
 
 Windows only lets a signed driver create a new speaker or microphone, so OpenVB borrows virtual devices
 the PC already has:
@@ -81,7 +85,8 @@ after a dropout.
 ## Building
 
 You need Rust 1.95 or newer. Run `cargo build --release` on Windows. `build-windows.sh` cross-compiles
-from Linux. The installer is built with NSIS from `installer/openvb.nsi`. Capturing single programs needs Windows 10 version 2004 or newer.
+from Linux. The installer is the same program: rename
+`openvb.exe` so its name contains "setup" and it installs itself. Capturing single programs needs Windows 10 version 2004 or newer.
 
 ## License
 

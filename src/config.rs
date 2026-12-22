@@ -3,7 +3,7 @@ use crate::dsp::Fine;
 use crate::engine::*;
 use crate::fx::Cleaner;
 use crate::link::Link;
-use crate::theme::{self, Theme};
+use crate::theme::{self, Mode, Theme};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
@@ -64,7 +64,9 @@ pub enum Look {
 #[serde(default)]
 pub struct Config {
     pub look: Look,
-    pub theme: Theme,
+    pub mode: Mode,
+    pub dark: Theme,
+    pub light: Theme,
     pub accent: [u8; 3],
     /// Looks the user saved.
     pub looks: Vec<LookProfile>,
@@ -95,8 +97,10 @@ impl Default for Config {
         outs[3].shown = true;
         Self {
             look: Look::Console,
-            theme: Theme::Walnut,
-            accent: theme::AMBER,
+            mode: Mode::System,
+            dark: Theme::Slate,
+            light: Theme::Daylight,
+            accent: theme::BLUE,
             looks: vec![],
             advanced: false,
             strips,
@@ -128,11 +132,12 @@ impl LookProfile {
 pub fn built_in_looks() -> Vec<LookProfile> {
     let a = theme::ACCENTS;
     [
-        ("Studio", Look::Console, Theme::Walnut, a[0]),
-        ("Dockside", Look::Console, Theme::Harbor, a[4]),
-        ("Blackout", Look::Channels, Theme::Coal, a[1]),
-        ("Daylight", Look::Channels, Theme::Paper, a[3]),
-        ("Corner", Look::Compact, Theme::Coal, a[5]),
+        ("Studio", Look::Console, Theme::Slate, a[0]),
+        ("Dockside", Look::Console, Theme::Harbor, a[1]),
+        ("Morning", Look::Console, Theme::Daylight, a[0]),
+        ("Garden", Look::Channels, Theme::Sage, a[2]),
+        ("Blackout", Look::Channels, Theme::Coal, a[4]),
+        ("Corner", Look::Compact, Theme::Graphite, a[6]),
     ]
     .map(|(n, look, theme, accent)| LookProfile { name: n.into(), look, theme, accent })
     .to_vec()
@@ -179,6 +184,10 @@ fn path() -> Option<PathBuf> {
 impl Config {
     pub fn load() -> Self {
         let mut c: Self = path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // Versions before 0.4 had an amber default that clashes with the new themes.
+        if c.accent == [0xf0, 0xac, 0x45] {
+            c.accent = theme::BLUE;
+        }
         c.tidy();
         c
     }
@@ -194,11 +203,21 @@ impl Config {
         self.outs[0].shown = true;
     }
 
+    /// The theme to show, given whether Windows itself is set to light.
+    pub fn theme(&self, windows_light: bool) -> Theme {
+        match self.mode {
+            Mode::Light => self.light,
+            Mode::Dark => self.dark,
+            Mode::System if windows_light => self.light,
+            Mode::System => self.dark,
+        }
+    }
+
     /// Read a preset. The window and the Windows connection stay as they are.
     pub fn open(&self, p: &std::path::Path) -> Option<Self> {
         let mut c: Self = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
         c.tidy();
-        (c.look, c.theme, c.accent, c.looks) = (self.look, self.theme, self.accent, self.looks.clone());
+        (c.look, c.mode, c.dark, c.light, c.accent, c.looks) = (self.look, self.mode, self.dark, self.light, self.accent, self.looks.clone());
         (c.advanced, c.tray, c.link, c.latency) = (self.advanced, self.tray, self.link.clone(), self.latency);
         (c.greeted, c.map) = (true, self.map.clone());
         Some(c)

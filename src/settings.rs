@@ -3,7 +3,7 @@ use crate::config::{self, Config, Look, LookProfile};
 use crate::dsp::{Biquad, Fine, Shape};
 use crate::engine::*;
 use crate::fx::Cleaner;
-use crate::theme::{self, ink_on, th, Theme};
+use crate::theme::{self, ink_on, th, Mode, Theme};
 use crate::ui::*;
 use crate::{link, shell};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, Sense, Shape as Draw, Stroke, Ui};
@@ -59,25 +59,34 @@ fn section(ui: &mut Ui, t: &str) {
 }
 
 /// A switch with its explanation beside it.
-fn switch(ui: &mut Ui, on: bool, name: &str, about: &str, enabled: bool) -> bool {
+pub fn switch(ui: &mut Ui, on: bool, name: &str, about: &str, enabled: bool) -> bool {
     let mut hit = false;
     ui.horizontal(|ui| {
         let (r, resp) = ui.allocate_exact_size(vec2(40.0, 22.0), if enabled { Sense::click() } else { Sense::hover() });
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, name));
         let t = th();
         let g = ui.painter();
-        g.rect(r, 3.0, if on { t.accent } else { t.well }, Stroke::new(1.0, if resp.hovered() || resp.has_focus() { t.text } else { t.edge }), egui::StrokeKind::Inside);
+        g.rect(r, 11.0, if on { t.accent } else { t.well }, Stroke::new(1.0, if resp.hovered() || resp.has_focus() { t.text } else { t.edge }), egui::StrokeKind::Inside);
         let x = if on { r.right() - 11.0 } else { r.left() + 11.0 };
-        g.rect_filled(Rect::from_center_size(pos2(x, r.center().y), vec2(14.0, 14.0)), 2.0, if on { ink_on(t.accent) } else { t.dim });
+        g.rect_filled(Rect::from_center_size(pos2(x, r.center().y), vec2(14.0, 14.0)), 7.0, if on { ink_on(t.accent) } else { t.dim });
         hit = resp.clicked();
         ui.add_space(6.0);
         ui.vertical(|ui| {
             ui.label(egui::RichText::new(name).color(if enabled { t.text } else { t.dim }));
-            ui.label(egui::RichText::new(about).color(t.dim).size(13.0));
+            if !about.is_empty() {
+                ui.label(egui::RichText::new(about).color(t.dim).size(13.0));
+            }
         });
     });
     ui.add_space(4.0);
     hit
+}
+
+/// A switch with just a name.
+pub fn switch_line(ui: &mut Ui, v: &mut bool, name: &str) {
+    if switch(ui, *v, name, "", true) {
+        *v = !*v;
+    }
 }
 
 fn name_and_save(ui: &mut Ui, name: &mut String, hint: &str) -> bool {
@@ -87,6 +96,22 @@ fn name_and_save(ui: &mut Ui, name: &mut String, hint: &str) -> bool {
         save = ui.add_enabled(!name.trim().is_empty(), egui::Button::new("Save")).clicked();
     });
     save
+}
+
+/// A theme shown as its own colors.
+fn swatch(ui: &mut Ui, t: Theme, accent: [u8; 3], on: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(84.0, 44.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{t:?}")));
+    let c = t.colors(accent);
+    let g = ui.painter();
+    g.rect_filled(r, theme::ROUND, c.bg);
+    g.rect_filled(r.shrink(6.0).with_max_y(r.top() + 24.0), 4.0, c.panel);
+    g.rect_filled(Rect::from_min_size(r.min + vec2(11.0, 12.0), vec2(30.0, 6.0)), 3.0, c.flow);
+    g.circle_filled(pos2(r.right() - 16.0, r.top() + 15.0), 4.0, c.accent);
+    g.text(pos2(r.center().x, r.bottom() - 10.0), Align2::CENTER_CENTER, format!("{t:?}"), bold(12.0), c.text);
+    let edge = if on { Stroke::new(2.0, th().accent) } else { Stroke::new(1.0, if resp.hovered() || resp.has_focus() { th().text } else { th().edge }) };
+    g.rect_stroke(r, theme::ROUND, edge, egui::StrokeKind::Outside);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A small drawing of a look, so you can tell them apart before picking one.
@@ -104,7 +129,7 @@ fn look_card(ui: &mut Ui, p: &LookProfile, current: bool) -> egui::Response {
         t.edge
     };
     let shot = r.with_max_y(r.bottom() - 24.0);
-    g.rect_filled(shot, 2.0, c.bg);
+    g.rect_filled(shot, 6.0, c.bg);
     let inner = shot.shrink(7.0);
     match p.look {
         Look::Compact => {
@@ -131,12 +156,12 @@ fn look_card(ui: &mut Ui, p: &LookProfile, current: bool) -> egui::Response {
                 } else {
                     Rect::from_center_size(pos2(bar.center().x, y), vec2(bar.width(), 4.0))
                 };
-                g.rect_filled(cap, 1.0, c.cap);
+                g.rect_filled(cap, crate::theme::ROUND, c.cap);
                 g.rect_filled(Rect::from_min_size(col.right_top() + vec2(-6.0, 4.0), vec2(4.0, 4.0)), 0.0, c.accent);
             }
         }
     }
-    g.rect_stroke(r, 2.0, Stroke::new(if current { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    g.rect_stroke(r, crate::theme::ROUND, Stroke::new(if current { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
     g.text(pos2(r.left() + 8.0, r.bottom() - 12.0), Align2::LEFT_CENTER, &p.name, bold(13.0), t.text);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -199,7 +224,7 @@ impl Window {
             }
         }
         let main = Rect::from_min_max(pos2(side.right() + 10.0, area.top()), area.max);
-        ui.painter().rect_filled(main, 2.0, th().panel);
+        ui.painter().rect_filled(main, crate::theme::PANEL, th().panel);
         if self.set.page == Page::Wiring {
             self.wiring_page(ui, main.shrink(12.0));
             return;
@@ -217,14 +242,18 @@ impl Window {
 
     fn wear(&mut self, ctx: &egui::Context, p: &LookProfile) {
         self.config.look = p.look;
-        self.config.theme = p.theme;
         self.config.accent = p.accent;
-        theme::apply(ctx, p.theme, p.accent);
+        if p.theme.is_light() {
+            (self.config.mode, self.config.light) = (Mode::Light, p.theme);
+        } else {
+            (self.config.mode, self.config.dark) = (Mode::Dark, p.theme);
+        }
+        self.restyle(ctx);
     }
 
     fn looks(&mut self, ui: &mut Ui) {
         heading(ui, "Looks", "Pick one, or mix your own below and save it.");
-        let now = LookProfile { name: String::new(), look: self.config.look, theme: self.config.theme, accent: self.config.accent };
+        let now = LookProfile { name: String::new(), look: self.config.look, theme: self.shown, accent: self.config.accent };
         let built = config::built_in_looks();
         let mine = self.config.looks.clone();
         let (mut pick, mut drop) = (None, None);
@@ -261,28 +290,9 @@ impl Window {
             }
         });
         section(ui, "Colors");
-        ui.horizontal(|ui| {
-            for t in Theme::ALL {
-                if toggle(ui, vec2(92.0, 28.0), &format!("{t:?}"), now.theme == t, th().accent).clicked() {
-                    new.theme = t;
-                }
-            }
-        });
+        self.color_picker(ui);
         section(ui, "Accent");
-        ui.horizontal(|ui| {
-            for a in theme::ACCENTS {
-                let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
-                ui.painter().rect_filled(r.shrink(3.0), 2.0, Color32::from_rgb(a[0], a[1], a[2]));
-                if a == now.accent || resp.hovered() || resp.has_focus() {
-                    ui.painter().rect_stroke(r, 3.0, Stroke::new(1.5, th().text), egui::StrokeKind::Inside);
-                }
-                if resp.clicked() {
-                    new.accent = a;
-                }
-            }
-            ui.add_space(6.0);
-            ui.color_edit_button_srgb(&mut new.accent).on_hover_text("Any color");
-        });
+        self.accent_picker(ui);
         if new != now {
             pick = Some(new);
         }
@@ -298,6 +308,62 @@ impl Window {
         }
         if let Some(p) = pick {
             self.wear(ui.ctx(), &p);
+        }
+    }
+
+    /// Light, dark or matching Windows, with a choice of theme for each side.
+    pub fn color_picker(&mut self, ui: &mut Ui) {
+        let was = (self.config.mode, self.config.light, self.config.dark);
+        ui.horizontal(|ui| {
+            for (m, n) in [(Mode::System, "Match Windows"), (Mode::Light, "Light"), (Mode::Dark, "Dark")] {
+                if toggle(ui, vec2(116.0, 30.0), n, self.config.mode == m, th().accent).clicked() {
+                    self.config.mode = m;
+                }
+            }
+        });
+        ui.add_space(6.0);
+        for (name, list, dark) in [("Light", &Theme::LIGHT[..], false), ("Dark", &Theme::DARK[..], true)] {
+            if (dark && self.config.mode == Mode::Light) || (!dark && self.config.mode == Mode::Dark) {
+                continue;
+            }
+            ui.horizontal(|ui| {
+                ui.add_sized([44.0, 44.0], egui::Label::new(egui::RichText::new(name).color(th().dim)));
+                for &t in list {
+                    let on = if dark { self.config.dark == t } else { self.config.light == t };
+                    if swatch(ui, t, self.config.accent, on).clicked() {
+                        if dark {
+                            self.config.dark = t;
+                        } else {
+                            self.config.light = t;
+                        }
+                    }
+                }
+            });
+        }
+        if was != (self.config.mode, self.config.light, self.config.dark) {
+            self.restyle(ui.ctx());
+        }
+    }
+
+    pub fn accent_picker(&mut self, ui: &mut Ui) {
+        let was = self.config.accent;
+        ui.horizontal(|ui| {
+            for a in theme::ACCENTS {
+                let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, a == was, "Accent color"));
+                ui.painter().circle_filled(r.center(), 10.0, Color32::from_rgb(a[0], a[1], a[2]));
+                if a == was || resp.hovered() || resp.has_focus() {
+                    ui.painter().circle_stroke(r.center(), 13.5, Stroke::new(1.5, if a == was { th().text } else { th().dim }));
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.config.accent = a;
+                }
+            }
+            ui.add_space(6.0);
+            ui.color_edit_button_srgb(&mut self.config.accent).on_hover_text("Any color");
+        });
+        if was != self.config.accent {
+            self.restyle(ui.ctx());
         }
     }
 
@@ -494,61 +560,6 @@ impl Window {
             }
         }
         ui.add_space(4.0);
-    }
-
-    /// First run: one button that sets everything up.
-    pub fn welcome_page(&mut self, ui: &mut Ui, devices: &Devices) {
-        let sh = self.engine.shared.clone();
-        {
-            // Guess the real devices once, so there is something sensible to show.
-            let mut l = sh.link.lock().unwrap();
-            if l.real_out.id.is_empty() {
-                l.real_out = link::real(&devices.default_out, &l.real_out, &devices.outs);
-            }
-            if l.real_mic.id.is_empty() {
-                l.real_mic = link::real(&devices.default_mic, &l.real_mic, &devices.mics);
-            }
-        }
-        let area = ui.available_rect_before_wrap();
-        let card = Rect::from_center_size(area.center(), vec2(area.width().min(560.0), area.height().min(330.0)));
-        ui.painter().rect_filled(card, 2.0, th().panel);
-        let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("welcome").max_rect(card.shrink(24.0)));
-        let ui = &mut ui;
-        let (can_pc, can_mic, both) = link::abilities(devices);
-        ui.label(egui::RichText::new("Set up OpenVB").font(bold(22.0)));
-        ui.add_space(6.0);
-        let what = match (can_pc, can_mic, both) {
-            (_, _, true) => "One click sends all of your PC's sound and your mic through OpenVB. There's nothing else to install.",
-            (true, ..) => "One click sends all of your PC's sound through OpenVB. There's nothing else to install.",
-            (_, true, _) => "One click sends your mic through OpenVB. There's nothing else to install.",
-            _ => "You can mix your mic and any program right away. To send all of your PC's sound through OpenVB, install Steam or the free VB-CABLE first.",
-        };
-        ui.label(what);
-        if !can_pc && !can_mic {
-            ui.hyperlink_to("Get VB-CABLE", "https://vb-audio.com/Cable/");
-        }
-        ui.add_space(14.0);
-        self.real_pickers(ui, devices, can_pc, both || (can_mic && !can_pc));
-        ui.add_space(4.0);
-        if can_pc || can_mic {
-            ui.label(egui::RichText::new("Close Voicemeeter or any other mixer first. Quitting OpenVB puts your devices back.").color(th().dim));
-        }
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            if (can_pc || can_mic) && toggle(ui, vec2(140.0, 34.0), "Set it up", true, th().accent).clicked() {
-                let l = sh.link.lock().unwrap().clone();
-                link::connect(&sh, can_pc, both || !can_pc, &crate::backend::set_default);
-                // Keep the devices chosen above, not Windows' own pick.
-                link::listen_on(&sh, &l.real_out);
-                link::talk_into(&sh, &l.real_mic);
-                self.config.greeted = true;
-            }
-            if toggle(ui, vec2(140.0, 34.0), if can_pc || can_mic { "Not now" } else { "Start mixing" }, false, th().accent).clicked() {
-                self.config.greeted = true;
-            }
-        });
-        ui.add_space(8.0);
-        ui.label(egui::RichText::new("You can change this any time in Settings, under Windows.").color(th().dim));
     }
 
     fn shortcuts(&mut self, ui: &mut Ui) {
@@ -844,7 +855,7 @@ fn eq_graph(ui: &mut Ui, bands: &mut [Band; BANDS], rate: f32) {
     let f_of = |x: f32| 20.0 * 1000f32.powf(((x - r.left()) / r.width()).clamp(0.0, 1.0));
     let y_of = |db: f32| r.center().y - db / 26.0 * r.height() / 2.0;
     let g = ui.painter().with_clip_rect(r);
-    g.rect_filled(r, 2.0, t.well);
+    g.rect_filled(r, crate::theme::ROUND, t.well);
     for (f, n) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")] {
         g.vline(x_of(f), r.y_range(), Stroke::new(1.0, t.unlit));
         g.text(pos2(x_of(f) + 3.0, r.bottom() - 8.0), Align2::LEFT_CENTER, n, plain(11.0), t.dim);

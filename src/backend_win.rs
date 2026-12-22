@@ -326,6 +326,7 @@ pub fn watch(sh: &Shared, tick: &mut dyn FnMut()) {
             }
             crate::link::keep(sh, &set_default);
             let ps = processes();
+            sh.other_mixer.store(ps.iter().any(|p| p.exe.to_lowercase().starts_with("voicemeeter")), Relaxed);
             // Reattach when a captured program closes and starts again.
             for s in &sh.in_slots {
                 if let Source::App(exe) = s.get() {

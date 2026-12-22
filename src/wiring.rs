@@ -73,7 +73,7 @@ impl Window {
                 } else {
                     (short_source(&sh.in_slots[k].get()), &self.strip_meter[k], sh.strips[k].mute.load(Relaxed))
                 };
-                g.rect(r, 2.0, t.bg, Stroke::new(1.0, if resp.hovered() || resp.dragged() { t.dim } else { t.edge }), egui::StrokeKind::Inside);
+                g.rect(r, crate::theme::ROUND, t.bg, Stroke::new(1.0, if resp.hovered() || resp.dragged() { t.dim } else { t.edge }), egui::StrokeKind::Inside);
                 let inner = r.shrink2(vec2(24.0, 6.0));
                 let align = if output { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER };
                 let text = pos2(if output { inner.left() } else { inner.right() }, r.top() + 16.0);
@@ -139,7 +139,7 @@ impl Window {
             }
         }
         for (r, text, hot) in labels {
-            g.rect(r, 2.0, t.well, Stroke::new(1.0, if hot { t.text } else { t.edge }), egui::StrokeKind::Inside);
+            g.rect(r, crate::theme::ROUND, t.well, Stroke::new(1.0, if hot { t.text } else { t.edge }), egui::StrokeKind::Inside);
             g.text(r.center(), Align2::CENTER_CENTER, text, plain(12.0), t.text);
         }
         if let Some(n) = aimed {

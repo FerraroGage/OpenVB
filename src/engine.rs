@@ -393,6 +393,10 @@ pub struct Shared {
     pub players: [Player; STRIPS],
     /// One line for the window to show, such as where a recording went.
     pub message: Mutex<String>,
+    /// Asks for a short test sound on the first output.
+    pub chime: AtomicBool,
+    /// Another mixer is running that would fight over the devices.
+    pub other_mixer: AtomicBool,
     pub devices: Mutex<Devices>,
     pub apps: Mutex<Vec<App>>,
     pub cmds: Mutex<Vec<Cmd>>,
@@ -546,6 +550,8 @@ pub struct Mixer {
     strip_gain: [f32; STRIPS],
     out_gain: [f32; OUTS],
     buses: [[[f32; 2]; BLOCK]; OUTS],
+    /// Frames into the test sound, if it's playing.
+    chime: Option<u32>,
 }
 
 impl Mixer {
@@ -566,6 +572,7 @@ impl Mixer {
             strip_gain: [0.0; STRIPS],
             out_gain: [0.0; OUTS],
             buses: [[[0.0; 2]; BLOCK]; OUTS],
+            chime: None,
         }
     }
 
@@ -724,6 +731,29 @@ impl Mixer {
                 for f in buf.iter() {
                     let _ = w.push(*f);
                 }
+            }
+        }
+        if shared.chime.swap(false, Relaxed) {
+            self.chime = Some(0);
+        }
+        if let Some(at) = self.chime.as_mut() {
+            for f in &mut self.buses[0][..n] {
+                let t = *at as f32 / self.rate as f32;
+                // Two soft notes, the second a little later.
+                let note = |start: f32, hz: f32| {
+                    let t = t - start;
+                    if t < 0.0 {
+                        0.0
+                    } else {
+                        (std::f32::consts::TAU * hz * t).sin() * (t * 200.0).min(1.0) * (-t * 6.0).exp() * 0.16
+                    }
+                };
+                let s = note(0.0, 523.25) + note(0.16, 783.99);
+                *f = [(f[0] + s).clamp(-1.0, 1.0), (f[1] + s).clamp(-1.0, 1.0)];
+                *at += 1;
+            }
+            if *at > self.rate * 3 / 2 {
+                self.chime = None;
             }
         }
         out.copy_from_slice(&self.buses[0][..n]);

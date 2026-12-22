@@ -59,7 +59,7 @@ fn key(ui: &mut Ui, size: egui::Vec2, text: &str, on: bool, color: Color32) -> R
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, text));
     let g = ui.painter().with_clip_rect(r);
     let edge = if resp.hovered() || resp.has_focus() { th().cap } else { th().edge };
-    g.rect(r, 2.0, if on { th().pressed } else { th().well }, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    g.rect(r, crate::theme::ROUND, if on { th().pressed } else { th().well }, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
     let lamp = Rect::from_min_max(r.min + vec2(4.0, 5.0), pos2(r.left() + 8.0, r.bottom() - 5.0));
     g.rect_filled(lamp, 1.0, if on { color } else { th().unlit });
     let ink = if on { th().text } else { th().dim };
@@ -106,7 +106,7 @@ fn fader(ui: &mut Ui, size: egui::Vec2, gain: &AtomicF32) {
     g.rect_filled(Rect::from_x_y_ranges(x - 2.5..=x + 2.5, r.top() + 6.0..=r.bottom() - 6.0), 1.0, th().well);
     let cap = Rect::from_center_size(pos2(x, y_of(r, db)), vec2(r.width().min(40.0), 26.0));
     let hot = resp.hovered() || resp.dragged();
-    g.rect(cap, 2.0, th().cap, Stroke::new(1.0, if hot { th().accent } else { th().well }), egui::StrokeKind::Outside);
+    g.rect(cap, crate::theme::ROUND, th().cap, Stroke::new(1.0, if hot { th().accent } else { th().well }), egui::StrokeKind::Outside);
     let t = if db <= -59.9 {
         "off".into()
     } else if db.abs() < 0.05 {
@@ -122,7 +122,7 @@ fn fader(ui: &mut Ui, size: egui::Vec2, gain: &AtomicF32) {
 fn leds(ui: &mut Ui, size: egui::Vec2, m: &Meter, muted: bool) {
     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
     let g = ui.painter();
-    g.rect_filled(r, 1.0, th().well);
+    g.rect_filled(r, crate::theme::ROUND, th().well);
     let n = ((r.height() - 28.0) / 6.0) as usize;
     let w = (r.width() - 6.0) / 2.0;
     for k in 0..n {
@@ -279,7 +279,7 @@ fn level_row(ui: &mut Ui, w: f32, gain: &AtomicF32, m: &Meter, muted: bool) {
     db = db.clamp(-60.0, 12.0);
     gain.set(db);
     let g = ui.painter();
-    g.rect_filled(r, 2.0, th().well);
+    g.rect_filled(r, crate::theme::ROUND, th().well);
     let x = |db: f32| r.left() + height(db) * r.width();
     let lv = m.show[0].max(m.show[1]);
     if lv > -59.5 {
@@ -292,7 +292,7 @@ fn level_row(ui: &mut Ui, w: f32, gain: &AtomicF32, m: &Meter, muted: bool) {
         } else {
             th().flow.gamma_multiply(0.6)
         };
-        g.rect_filled(r.with_max_x(x(lv)), 2.0, c);
+        g.rect_filled(r.with_max_x(x(lv)), crate::theme::ROUND, c);
     }
     let hx = x(db).clamp(r.left() + 2.0, r.right() - 2.0);
     g.rect_filled(Rect::from_center_size(pos2(hx, r.center().y), vec2(4.0, r.height())), 0.0, th().text);
