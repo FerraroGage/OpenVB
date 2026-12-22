@@ -598,6 +598,7 @@ pub fn short_source(s: &Source) -> String {
         Source::DefaultMic => "Default mic".into(),
         Source::Mic { name, .. } => name.split(" (").next().unwrap_or(name).into(),
         Source::AllPc => "All PC sound".into(),
+        Source::Playing { name, .. } if name.contains("Steam Streaming Speakers") => "PC sound".into(),
         Source::Playing { name, .. } => name.split(" (").next().unwrap_or(name).into(),
         Source::App(e) => nice(e).into(),
         Source::File(p) => std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
