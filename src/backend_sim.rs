@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 pub fn audio_thread_setup() {}
 
+pub fn set_default(_: &str) {}
+
 fn pace(rate: f64, n: usize, stop: &Stop, mut f: impl FnMut()) {
     let t0 = Instant::now();
     let mut k = 0u64;

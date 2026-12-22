@@ -6,11 +6,22 @@ mod config;
 mod console;
 mod dsp;
 mod engine;
+mod extra;
+mod fx;
+mod link;
 mod resample;
+mod settings;
+mod shell;
+mod theme;
 mod ui;
+mod wiring;
 
 fn main() -> eframe::Result {
-    let (size, min) = ui::window_size(&config::Config::load());
+    // Opening it twice would fight over the same devices, so show the one already running.
+    if shell::show() {
+        return Ok(());
+    }
+    let (size, min) = ui::window_size(&config::Config::load(), false);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap())

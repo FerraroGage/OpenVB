@@ -1,15 +1,12 @@
 //! Two more looks for the same mixer: a rack-style console, and compact rows.
 use crate::engine::*;
+use crate::theme::{ink_on, th};
 use crate::ui::*;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, Response, Sense, Shape, Stroke, Ui};
 use std::sync::atomic::Ordering::Relaxed;
 
-const CAP: Color32 = Color32::from_rgb(0xdd, 0xd3, 0xc0);
-const UNLIT: Color32 = Color32::from_rgb(0x2b, 0x27, 0x22);
-const LIT: Color32 = Color32::from_rgb(0x86, 0xb4, 0x5e);
-
 fn knob(ui: &mut Ui, name: &str, v: &AtomicF32, lo: f32, hi: f32, w: f32) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 62.0), Sense::click_and_drag());
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 56.0), Sense::click_and_drag());
     let mut x = v.get();
     if resp.dragged() {
         let d = resp.drag_delta();
@@ -32,15 +29,15 @@ fn knob(ui: &mut Ui, name: &str, v: &AtomicF32, lo: f32, hi: f32, w: f32) -> Res
         let pts = (0..=24).map(|i| c + egui::Vec2::angled(a + (b - a) * i as f32 / 24.0) * 18.0).collect();
         g.add(Shape::line(pts, Stroke::new(3.0, col)));
     };
-    arc(ang(lo), ang(hi), WELL);
+    arc(ang(lo), ang(hi), th().well);
     let moved = x.abs() > 0.005 * (hi - lo);
     if moved {
-        arc(ang(0.0), ang(x), WARM);
+        arc(ang(0.0), ang(x), th().accent);
     }
     let hot = resp.hovered() || resp.dragged();
-    g.circle(c, 13.0, WELL, Stroke::new(1.5, if hot { CAP } else { EDGE }));
+    g.circle(c, 13.0, th().well, Stroke::new(1.5, if hot { th().cap } else { th().edge }));
     let dir = egui::Vec2::angled(ang(x));
-    g.line_segment([c + dir * 5.0, c + dir * 12.0], Stroke::new(2.5, CAP));
+    g.line_segment([c + dir * 5.0, c + dir * 12.0], Stroke::new(2.5, th().cap));
     // While you turn it, the label shows the value.
     let t = if hot && moved {
         if hi > 1.0 {
@@ -51,7 +48,7 @@ fn knob(ui: &mut Ui, name: &str, v: &AtomicF32, lo: f32, hi: f32, w: f32) -> Res
     } else {
         name.to_string()
     };
-    g.text(pos2(c.x, r.bottom() - 9.0), Align2::CENTER_CENTER, t, plain(13.0), if hot { TEXT } else { DIM });
+    g.text(pos2(c.x, r.bottom() - 8.0), Align2::CENTER_CENTER, t, plain(13.0), if hot { th().text } else { th().dim });
     resp.widget_info(|| egui::WidgetInfo::slider(true, x as f64, name));
     resp.on_hover_cursor(egui::CursorIcon::ResizeVertical)
 }
@@ -61,11 +58,11 @@ fn key(ui: &mut Ui, size: egui::Vec2, text: &str, on: bool, color: Color32) -> R
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, text));
     let g = ui.painter().with_clip_rect(r);
-    let edge = if resp.hovered() || resp.has_focus() { CAP } else { EDGE };
-    g.rect(r, 2.0, if on { Color32::from_rgb(0x4d, 0x47, 0x40) } else { WELL }, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    let edge = if resp.hovered() || resp.has_focus() { th().cap } else { th().edge };
+    g.rect(r, 2.0, if on { th().pressed } else { th().well }, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
     let lamp = Rect::from_min_max(r.min + vec2(4.0, 5.0), pos2(r.left() + 8.0, r.bottom() - 5.0));
-    g.rect_filled(lamp, 1.0, if on { color } else { UNLIT });
-    let ink = if on { TEXT } else { DIM };
+    g.rect_filled(lamp, 1.0, if on { color } else { th().unlit });
+    let ink = if on { th().text } else { th().dim };
     let mut l = g.layout_no_wrap(text.to_owned(), bold(13.0), ink);
     if l.size().x > r.width() - 14.0 {
         l = g.layout_no_wrap(text.to_owned(), bold(11.0), ink);
@@ -104,12 +101,12 @@ fn fader(ui: &mut Ui, size: egui::Vec2, gain: &AtomicF32) {
     let x = r.center().x;
     for t in [12.0, 6.0, 0.0, -6.0, -12.0, -24.0, -40.0, -60.0] {
         let w = if t == 0.0 { 15.0 } else { 10.0 };
-        g.hline(x - w..=x + w, y_of(r, t), Stroke::new(1.0, if t == 0.0 { DIM } else { EDGE }));
+        g.hline(x - w..=x + w, y_of(r, t), Stroke::new(1.0, if t == 0.0 { th().dim } else { th().edge }));
     }
-    g.rect_filled(Rect::from_x_y_ranges(x - 2.5..=x + 2.5, r.top() + 6.0..=r.bottom() - 6.0), 1.0, WELL);
+    g.rect_filled(Rect::from_x_y_ranges(x - 2.5..=x + 2.5, r.top() + 6.0..=r.bottom() - 6.0), 1.0, th().well);
     let cap = Rect::from_center_size(pos2(x, y_of(r, db)), vec2(r.width().min(40.0), 26.0));
     let hot = resp.hovered() || resp.dragged();
-    g.rect(cap, 2.0, if hot { TEXT } else { CAP }, Stroke::new(1.0, WELL), egui::StrokeKind::Outside);
+    g.rect(cap, 2.0, th().cap, Stroke::new(1.0, if hot { th().accent } else { th().well }), egui::StrokeKind::Outside);
     let t = if db <= -59.9 {
         "off".into()
     } else if db.abs() < 0.05 {
@@ -117,7 +114,7 @@ fn fader(ui: &mut Ui, size: egui::Vec2, gain: &AtomicF32) {
     } else {
         format!("{db:+.1}")
     };
-    g.text(cap.center(), Align2::CENTER_CENTER, t, bold(13.0), WELL);
+    g.text(cap.center(), Align2::CENTER_CENTER, t, bold(13.0), ink_on(th().cap));
     resp.widget_info(|| egui::WidgetInfo::slider(true, db as f64, "Volume in dB"));
     resp.on_hover_cursor(egui::CursorIcon::ResizeVertical);
 }
@@ -125,26 +122,26 @@ fn fader(ui: &mut Ui, size: egui::Vec2, gain: &AtomicF32) {
 fn leds(ui: &mut Ui, size: egui::Vec2, m: &Meter, muted: bool) {
     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
     let g = ui.painter();
-    g.rect_filled(r, 1.0, WELL);
+    g.rect_filled(r, 1.0, th().well);
     let n = ((r.height() - 28.0) / 6.0) as usize;
     let w = (r.width() - 6.0) / 2.0;
     for k in 0..n {
         let db = unheight(k as f32 / (n - 1) as f32);
         let y = y_of(r, db);
         let c = if db > -1.0 {
-            HOT
+            th().hot
         } else if db > -9.0 {
-            WARM
+            th().warm
         } else {
-            LIT
+            th().flow
         };
         for ch in 0..2 {
             let on = m.show[ch] > db.max(-59.5) || (m.hold > -59.0 && (height(m.hold) * (n - 1) as f32) as usize == k);
             let x = r.left() + 2.0 + ch as f32 * (w + 2.0);
             let c = if !on {
-                UNLIT
+                th().unlit
             } else if muted {
-                EDGE
+                th().edge
             } else {
                 c
             };
@@ -169,10 +166,16 @@ impl Window {
                 knob(ui, "High", &p.high, -12.0, 12.0, w);
             });
             ui.horizontal(|ui| {
-                knob(ui, "Gate", &p.gate, 0.0, 1.0, w).on_hover_text("Cuts background noise while you aren't talking");
+                knob(ui, "Noise", &p.denoise, 0.0, 1.0, w).on_hover_text("Removes hiss, fans and keyboards from a voice. Adds 20 ms of delay");
+                knob(ui, "Gate", &p.gate, 0.0, 1.0, w).on_hover_text("Goes silent while you aren't talking");
                 knob(ui, "Even", &p.comp, 0.0, 1.0, w).on_hover_text("Compressor: quiet parts up, loud parts down");
-                knob(ui, "Pan", &p.pan, -1.0, 1.0, w);
             });
+            ui.horizontal(|ui| {
+                knob(ui, "Limit", &p.limit, 0.0, 1.0, w).on_hover_text("Sets a ceiling this source can't go over");
+                knob(ui, "Reverb", &p.reverb, 0.0, 1.0, w);
+                knob(ui, "Echo", &p.echo, 0.0, 1.0, w);
+            });
+            bar(ui, "Pan", &p.pan, -1.0, 1.0, 0.0, Unit::Pan);
         }
         ui.spacing_mut().item_spacing.x = 7.0;
         let h = ui.available_height();
@@ -190,10 +193,10 @@ impl Window {
                 }
                 ui.add_space((h - rows * (b.y + 4.0)).max(0.0));
                 if adv {
-                    flip(ui, b, "Mono", &p.mono, WARM);
-                    flip(ui, b, "Solo", &p.solo, WARM);
+                    flip(ui, b, "Mono", &p.mono, th().accent);
+                    flip(ui, b, "Solo", &p.solo, th().accent);
                 }
-                flip(ui, b, "Mute", &p.mute, HOT);
+                flip(ui, b, "Mute", &p.mute, th().hot);
             });
         });
     }
@@ -205,14 +208,18 @@ impl Window {
         self.output_menu(ui, o, devices);
         self.note(ui, &sh.out_slots[o].status(), false);
         ui.add_space(4.0);
-        let h = ui.available_height() - 36.0;
+        let adv = self.config.advanced;
+        let h = ui.available_height() - if adv { 106.0 } else { 36.0 };
         ui.horizontal_top(|ui| {
             let left = ui.available_width() - 46.0 - 34.0 - 10.0;
             ui.add_space((left / 2.0).max(0.0));
             fader(ui, vec2(46.0, h), &p.gain_db);
             leds(ui, vec2(34.0, h), &self.out_meter[o], p.mute.load(Relaxed));
         });
-        flip(ui, vec2(ui.available_width(), 30.0), "Mute", &p.mute, HOT);
+        if adv {
+            self.output_extras(ui, o, 30.0, key);
+        }
+        flip(ui, vec2(ui.available_width(), 30.0), "Mute", &p.mute, th().hot);
     }
 
     pub fn compact(&mut self, ui: &mut Ui, devices: &Devices, apps: &[App]) {
@@ -227,7 +234,7 @@ impl Window {
                 for &o in &outs {
                     self.route(ui, i, o, vec2(56.0, 26.0), toggle);
                 }
-                if toggle(ui, vec2(52.0, 26.0), "Mute", p.mute.load(Relaxed), HOT).clicked() {
+                if toggle(ui, vec2(52.0, 26.0), "Mute", p.mute.load(Relaxed), th().hot).clicked() {
                     p.mute.fetch_xor(true, Relaxed);
                 }
             });
@@ -239,17 +246,17 @@ impl Window {
                 ui.allocate_ui(vec2(74.0, 26.0), |ui| name_box(ui, &mut self.config.outs[o].name));
                 ui.allocate_ui(vec2(170.0, 28.0), |ui| self.output_menu(ui, o, devices));
                 level_row(ui, ui.available_width() - 58.0, &p.gain_db, &self.out_meter[o], p.mute.load(Relaxed));
-                if toggle(ui, vec2(52.0, 26.0), "Mute", p.mute.load(Relaxed), HOT).clicked() {
+                if toggle(ui, vec2(52.0, 26.0), "Mute", p.mute.load(Relaxed), th().hot).clicked() {
                     p.mute.fetch_xor(true, Relaxed);
                 }
             });
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if self.sources().len() < STRIPS && toggle(ui, vec2(92.0, 26.0), "Add source", false, TEXT).clicked() {
+            if self.sources().len() < STRIPS && toggle(ui, vec2(92.0, 26.0), "Add source", false, th().text).clicked() {
                 self.add_source();
             }
-            if self.outputs().len() < OUTS && toggle(ui, vec2(92.0, 26.0), "Add output", false, TEXT).clicked() {
+            if self.outputs().len() < OUTS && toggle(ui, vec2(92.0, 26.0), "Add output", false, th().text).clicked() {
                 self.add_output();
             }
         });
@@ -272,23 +279,23 @@ fn level_row(ui: &mut Ui, w: f32, gain: &AtomicF32, m: &Meter, muted: bool) {
     db = db.clamp(-60.0, 12.0);
     gain.set(db);
     let g = ui.painter();
-    g.rect_filled(r, 2.0, WELL);
+    g.rect_filled(r, 2.0, th().well);
     let x = |db: f32| r.left() + height(db) * r.width();
     let lv = m.show[0].max(m.show[1]);
     if lv > -59.5 {
         let c = if muted {
-            EDGE
+            th().edge
         } else if lv > -1.0 {
-            HOT
+            th().hot
         } else if lv > -9.0 {
-            WARM
+            th().warm
         } else {
-            Color32::from_rgb(0x59, 0x76, 0x40)
+            th().flow.gamma_multiply(0.6)
         };
         g.rect_filled(r.with_max_x(x(lv)), 2.0, c);
     }
     let hx = x(db).clamp(r.left() + 2.0, r.right() - 2.0);
-    g.rect_filled(Rect::from_center_size(pos2(hx, r.center().y), vec2(4.0, r.height())), 0.0, TEXT);
+    g.rect_filled(Rect::from_center_size(pos2(hx, r.center().y), vec2(4.0, r.height())), 0.0, th().text);
     let t = if db <= -59.9 {
         "silent".into()
     } else if db.abs() < 0.05 {
@@ -296,7 +303,7 @@ fn level_row(ui: &mut Ui, w: f32, gain: &AtomicF32, m: &Meter, muted: bool) {
     } else {
         format!("{db:+.1} dB")
     };
-    g.text(r.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, t, plain(13.0), TEXT);
+    g.text(r.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, t, plain(13.0), th().text);
     resp.widget_info(|| egui::WidgetInfo::slider(true, db as f64, "Volume in dB"));
     resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
 }

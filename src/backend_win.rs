@@ -4,15 +4,14 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use wasapi::{AudioClient, DeviceEnumerator, Direction, Handle, SampleType, StreamMode, TimingMode, WaveFormat};
-use windows::core::{w, Interface, PWSTR};
+use windows::core::{w, IUnknown, Interface, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, ISimpleAudioVolume};
-use windows::Win32::System::Com::CLSCTX_ALL;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
 use windows::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT};
-use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 
 type Res<T> = Result<T, String>;
 
@@ -90,7 +89,7 @@ fn find(id: &str, name: &str, dir: Direction) -> Res<wasapi::Device> {
 pub fn run_input(src: &Source, patch: &Patch, stop: &Stop) -> Res<()> {
     let lat = patch.latency();
     let (s, bursty) = match src {
-        Source::None => return Ok(()),
+        Source::None | Source::File(_) | Source::Net { .. } => return Ok(()),
         Source::DefaultMic => {
             let d = DeviceEnumerator::new().and_then(|e| e.get_default_device(Direction::Capture)).map_err(|_| "No microphone found".to_string())?;
             (open(&d, false, lat)?, false)
@@ -210,6 +209,34 @@ pub fn run_main(want: &Output, lat: Latency, m: &mut Mixer, slot: &Slot<Output>,
     play(s, stop, |b| m.process(b))
 }
 
+/// Change which device Windows uses by default. There is no official call for this; every
+/// audio switcher uses the same one the Sound settings window does.
+pub fn set_default(id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    const CLASS: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const POLICY: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+    // Three IUnknown calls and ten others come before SetDefaultEndpoint.
+    const SLOT: usize = 13;
+    type Set = unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR, i32) -> HRESULT;
+    let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
+    unsafe {
+        let Ok(unk) = CoCreateInstance::<_, IUnknown>(&CLASS, None, CLSCTX_ALL) else { return };
+        let mut raw = std::ptr::null_mut();
+        if unk.query(&POLICY, &mut raw).is_err() || raw.is_null() {
+            return;
+        }
+        let policy = IUnknown::from_raw(raw);
+        let table = *(raw as *const *const *const std::ffi::c_void);
+        let set: Set = std::mem::transmute(*table.add(SLOT));
+        for role in 0..3 {
+            let _ = set(raw, PCWSTR(wide.as_ptr()), role);
+        }
+        drop(policy);
+    }
+}
+
 struct Proc {
     pid: u32,
     parent: u32,
@@ -280,7 +307,7 @@ pub fn watch(sh: &Shared, tick: &mut dyn FnMut()) {
     let mut live: Vec<Session> = vec![];
     let mut roots: HashMap<String, Option<u32>> = HashMap::new();
     let mut slow = Instant::now() - Duration::from_secs(60);
-    let mut keys = false;
+    let mut held: Vec<bool> = vec![];
     while !sh.quit.load(Relaxed) {
         let visible = sh.visible.load(Relaxed);
         if slow.elapsed() > Duration::from_millis(if visible { 1000 } else { 3000 }) {
@@ -297,6 +324,7 @@ pub fn watch(sh: &Shared, tick: &mut dyn FnMut()) {
                     sh.out_slots.iter().filter(|s| s.get() == Output::Default).for_each(|s| s.reopen());
                 }
             }
+            crate::link::keep(sh, &set_default);
             let ps = processes();
             // Reattach when a captured program closes and starts again.
             for s in &sh.in_slots {
@@ -335,25 +363,19 @@ pub fn watch(sh: &Shared, tick: &mut dyn FnMut()) {
             apps.sort_by_key(|a| a.exe.to_lowercase());
             *sh.apps.lock().unwrap() = apps;
         }
-        let want = sh.hotkeys.load(Relaxed);
-        unsafe {
-            if want != keys {
-                keys = want;
-                for i in 0..STRIPS as i32 {
-                    let _ = if want { RegisterHotKey(None, i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x70 + i as u32) } else { UnregisterHotKey(None, i) };
-                }
-            }
-            let mut m = MSG::default();
-            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-                if m.message == WM_HOTKEY {
-                    let used = (0..STRIPS).filter(|&i| sh.in_slots[i].get() != Source::None).nth(m.wParam.0);
-                    if let Some(i) = used {
-                        sh.strips[i].mute.fetch_xor(true, Relaxed);
-                    }
-                }
+        let keys = sh.shortcuts.lock().unwrap().clone();
+        held.resize(keys.len(), false);
+        for (k, was) in keys.iter().zip(&mut held) {
+            let down = |vk: u16| unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 };
+            // Once it's down, only letting go of the key itself ends it.
+            let now = k.key != 0 && down(k.key) && (*was || (down(0x11) == k.ctrl && down(0x12) == k.alt && down(0x10) == k.shift));
+            if now != *was {
+                *was = now;
+                press(sh, k, now);
             }
         }
         tick();
-        std::thread::sleep(Duration::from_millis(60));
+        std::thread::sleep(Duration::from_millis(if held.is_empty() { 60 } else { 12 }));
     }
+    crate::link::release(sh, &set_default);
 }

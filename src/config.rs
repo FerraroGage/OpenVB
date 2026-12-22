@@ -1,5 +1,9 @@
 //! Settings, saved as readable JSON in %APPDATA%\OpenVB\settings.json.
+use crate::dsp::Fine;
 use crate::engine::*;
+use crate::fx::Cleaner;
+use crate::link::Link;
+use crate::theme::{self, Theme};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
@@ -15,9 +19,18 @@ pub struct Strip {
     pub gate: f32,
     pub comp: f32,
     pub pan: f32,
+    pub denoise: f32,
+    pub limit: f32,
+    pub reverb: f32,
+    pub echo: f32,
     pub mono: bool,
     pub mute: bool,
+    /// Older files only have this simple on/off list.
     pub routes: u32,
+    pub wires: Option<u32>,
+    pub eq: Vec<Band>,
+    pub fine: Fine,
+    pub cleaner: Cleaner,
     pub shown: bool,
 }
 
@@ -26,6 +39,9 @@ pub struct Strip {
 pub struct Out {
     pub name: String,
     pub device: Output,
+    pub mono: bool,
+    pub delay: f32,
+    pub eq: Vec<Band>,
     pub gain: f32,
     pub mute: bool,
     pub shown: bool,
@@ -43,24 +59,106 @@ pub enum Look {
 #[serde(default)]
 pub struct Config {
     pub look: Look,
+    pub theme: Theme,
+    pub accent: [u8; 3],
+    /// Looks the user saved.
+    pub looks: Vec<LookProfile>,
     pub advanced: bool,
     pub strips: Vec<Strip>,
     pub outs: Vec<Out>,
     pub latency: Latency,
-    pub hotkeys: bool,
+    pub shortcuts: Vec<Shortcut>,
+    pub link: Link,
+    /// Closing the window hides it by the clock instead of quitting.
+    pub tray: bool,
+    /// Where the boxes sit on the wiring page: sources first, then outputs.
+    pub map: Vec<[f32; 2]>,
 }
+
+const NAMES: [&str; OUTS] = ["Main", "Second", "Stream", "Chat mic", "Out 5", "Out 6", "Out 7", "Out 8"];
 
 impl Default for Config {
     fn default() -> Self {
         let mut strips = vec![Strip::default(); STRIPS];
         // The mic starts out routed only to "Chat mic": sending it to speakers would howl.
         strips[0] = Strip { source: Source::DefaultMic, routes: 0b1000, shown: true, ..Default::default() };
-        let mut outs: Vec<Out> = ["Main", "Second", "Stream", "Chat mic"].iter().map(|n| Out { name: n.to_string(), ..Default::default() }).collect();
+        let mut outs: Vec<Out> = NAMES.iter().map(|n| Out { name: n.to_string(), ..Default::default() }).collect();
         outs[0].device = Output::Default;
         outs[0].shown = true;
         outs[3].shown = true;
-        Self { look: Look::Console, advanced: false, strips, outs, latency: Latency::Balanced, hotkeys: false }
+        Self {
+            look: Look::Console,
+            theme: Theme::Walnut,
+            accent: theme::AMBER,
+            looks: vec![],
+            advanced: false,
+            strips,
+            outs,
+            latency: Latency::Balanced,
+            shortcuts: vec![],
+            link: Link::default(),
+            tray: false,
+            map: vec![],
+        }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct LookProfile {
+    pub name: String,
+    pub look: Look,
+    pub theme: Theme,
+    pub accent: [u8; 3],
+}
+
+impl LookProfile {
+    pub fn same(&self, o: &Self) -> bool {
+        (self.look, self.theme, self.accent) == (o.look, o.theme, o.accent)
+    }
+}
+
+pub fn built_in_looks() -> Vec<LookProfile> {
+    let a = theme::ACCENTS;
+    [
+        ("Studio", Look::Console, Theme::Walnut, a[0]),
+        ("Dockside", Look::Console, Theme::Harbor, a[4]),
+        ("Blackout", Look::Channels, Theme::Coal, a[1]),
+        ("Daylight", Look::Channels, Theme::Paper, a[3]),
+        ("Corner", Look::Compact, Theme::Coal, a[5]),
+    ]
+    .map(|(n, look, theme, accent)| LookProfile { name: n.into(), look, theme, accent })
+    .to_vec()
+}
+
+/// Where a preset is kept. Odd characters are dropped so a name can't leave the folder.
+pub fn preset_path(name: &str) -> Option<PathBuf> {
+    let clean: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).collect();
+    let dir = path()?.with_file_name("presets");
+    if clean.trim().is_empty() {
+        return None;
+    }
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join(format!("{}.json", clean.trim())))
+}
+
+pub fn presets() -> Vec<String> {
+    let dir = path().map(|p| p.with_file_name("presets"));
+    let mut v: Vec<String> = dir
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| Some(p.file_stem()?.to_str()?.to_string()))
+        .collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v
+}
+
+fn fill_eq(saved: &[Band]) -> [Band; BANDS] {
+    let mut eq = flat_eq();
+    eq.iter_mut().zip(saved).for_each(|(b, s)| *b = *s);
+    eq
 }
 
 fn path() -> Option<PathBuf> {
@@ -73,10 +171,32 @@ fn path() -> Option<PathBuf> {
 impl Config {
     pub fn load() -> Self {
         let mut c: Self = path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        c.strips.resize(STRIPS, Strip::default());
-        c.outs.resize(OUTS, Out::default());
-        c.outs[0].shown = true;
+        c.tidy();
         c
+    }
+
+    fn tidy(&mut self) {
+        self.strips.resize(STRIPS, Strip::default());
+        self.outs.resize(OUTS, Out::default());
+        for (o, n) in self.outs.iter_mut().zip(NAMES) {
+            if o.name.is_empty() {
+                o.name = n.into();
+            }
+        }
+        self.outs[0].shown = true;
+    }
+
+    /// Read a preset. The window and the Windows connection stay as they are.
+    pub fn open(&self, p: &std::path::Path) -> Option<Self> {
+        let mut c: Self = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
+        c.tidy();
+        (c.look, c.theme, c.accent, c.looks) = (self.look, self.theme, self.accent, self.looks.clone());
+        (c.advanced, c.tray, c.link, c.latency) = (self.advanced, self.tray, self.link.clone(), self.latency);
+        Some(c)
+    }
+
+    pub fn save_as(&self, p: &std::path::Path) -> bool {
+        serde_json::to_vec_pretty(self).is_ok_and(|b| std::fs::write(p, b).is_ok())
     }
 
     pub fn save(&self) {
@@ -91,7 +211,8 @@ impl Config {
 
     pub fn apply(&self, sh: &Shared) {
         *sh.latency.lock().unwrap() = self.latency;
-        sh.hotkeys.store(self.hotkeys, Relaxed);
+        *sh.shortcuts.lock().unwrap() = self.shortcuts.clone();
+        *sh.link.lock().unwrap() = self.link.clone();
         for (i, s) in self.strips.iter().enumerate() {
             let p = &sh.strips[i];
             p.gain_db.set(s.gain);
@@ -101,13 +222,25 @@ impl Config {
             p.gate.set(s.gate);
             p.comp.set(s.comp);
             p.pan.set(s.pan);
+            p.denoise.set(s.denoise);
+            p.limit.set(s.limit);
+            p.reverb.set(s.reverb);
+            p.echo.set(s.echo);
             p.mono.store(s.mono, Relaxed);
             p.mute.store(s.mute, Relaxed);
-            p.routes.store(s.routes, Relaxed);
+            p.wires.store(s.wires.unwrap_or_else(|| straight(s.routes)), Relaxed);
+            *p.eq.lock().unwrap() = fill_eq(&s.eq);
+            *p.fine.lock().unwrap() = s.fine;
+            *p.cleaner.lock().unwrap() = s.cleaner.clone();
+            p.fine_gen.fetch_add(1, Relaxed);
             sh.in_slots[i].set(s.source.clone());
         }
         for (i, o) in self.outs.iter().enumerate() {
             sh.outs[i].gain_db.set(o.gain);
+            sh.outs[i].mono.store(o.mono, Relaxed);
+            sh.outs[i].delay_ms.set(o.delay);
+            *sh.outs[i].eq.lock().unwrap() = fill_eq(&o.eq);
+            sh.outs[i].eq_gen.fetch_add(1, Relaxed);
             sh.outs[i].mute.store(o.mute, Relaxed);
             sh.out_slots[i].set(o.device.clone());
         }
@@ -116,7 +249,8 @@ impl Config {
     /// Read the live values back out of the engine.
     pub fn capture(&mut self, sh: &Shared) {
         self.latency = *sh.latency.lock().unwrap();
-        self.hotkeys = sh.hotkeys.load(Relaxed);
+        self.shortcuts = sh.shortcuts.lock().unwrap().clone();
+        self.link = sh.link.lock().unwrap().clone();
         for (i, s) in self.strips.iter_mut().enumerate() {
             let p = &sh.strips[i];
             *s = Strip {
@@ -128,9 +262,17 @@ impl Config {
                 gate: p.gate.get(),
                 comp: p.comp.get(),
                 pan: p.pan.get(),
+                denoise: p.denoise.get(),
+                limit: p.limit.get(),
+                reverb: p.reverb.get(),
+                echo: p.echo.get(),
                 mono: p.mono.load(Relaxed),
                 mute: p.mute.load(Relaxed),
-                routes: p.routes.load(Relaxed),
+                routes: (0..OUTS).filter(|&o| p.goes_to(o)).fold(0, |m, o| m | 1 << o),
+                wires: Some(p.wires.load(Relaxed)),
+                eq: p.eq.lock().unwrap().to_vec(),
+                fine: *p.fine.lock().unwrap(),
+                cleaner: p.cleaner.lock().unwrap().clone(),
                 shown: s.shown || sh.in_slots[i].get() != Source::None,
             };
         }
@@ -138,6 +280,9 @@ impl Config {
             o.device = sh.out_slots[i].get();
             o.shown |= o.device != Output::None;
             o.gain = sh.outs[i].gain_db.get();
+            o.mono = sh.outs[i].mono.load(Relaxed);
+            o.delay = sh.outs[i].delay_ms.get();
+            o.eq = sh.outs[i].eq.lock().unwrap().to_vec();
             o.mute = sh.outs[i].mute.load(Relaxed);
         }
     }

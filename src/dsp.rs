@@ -7,7 +7,7 @@ pub fn db(v: f32) -> f32 {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Biquad {
+pub struct Biquad {
     b0: f32,
     b1: f32,
     b2: f32,
@@ -16,21 +16,33 @@ struct Biquad {
     z: [[f32; 2]; 2],
 }
 
-#[derive(Clone, Copy)]
-enum Shape {
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Shape {
     LowShelf,
     Peak,
     HighShelf,
+    LowCut,
+    HighCut,
+}
+
+impl Shape {
+    pub const ALL: [(Shape, &'static str); 5] =
+        [(Shape::Peak, "Bell"), (Shape::LowShelf, "Low shelf"), (Shape::HighShelf, "High shelf"), (Shape::LowCut, "Low cut"), (Shape::HighCut, "High cut")];
+    pub fn cuts(self) -> bool {
+        matches!(self, Shape::LowCut | Shape::HighCut)
+    }
 }
 
 impl Biquad {
-    fn set(&mut self, shape: Shape, rate: f32, freq: f32, q: f32, gain_db: f32) {
+    pub fn set(&mut self, shape: Shape, rate: f32, freq: f32, q: f32, gain_db: f32) {
         let a = 10f32.powf(gain_db / 40.0);
         let w = std::f32::consts::TAU * (freq / rate).min(0.45);
         let (s, c) = w.sin_cos();
         let al = s / (2.0 * q);
         let r = 2.0 * a.sqrt() * al;
         let (b0, b1, b2, a0, a1, a2) = match shape {
+            Shape::LowCut => ((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al),
+            Shape::HighCut => ((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al),
             Shape::Peak => (1.0 + al * a, -2.0 * c, 1.0 - al * a, 1.0 + al / a, -2.0 * c, 1.0 - al / a),
             Shape::LowShelf => (
                 a * ((a + 1.0) - (a - 1.0) * c + r),
@@ -56,7 +68,18 @@ impl Biquad {
         self.a2 = a2 / a0;
     }
 
-    fn run(&mut self, buf: &mut [[f32; 2]]) {
+    /// How much this filter changes one frequency, in dB.
+    pub fn response(&self, rate: f32, freq: f32) -> f32 {
+        let w = std::f32::consts::TAU * freq / rate;
+        let part = |a: f32, b: f32, c: f32| {
+            let re = a + b * w.cos() + c * (2.0 * w).cos();
+            let im = b * w.sin() + c * (2.0 * w).sin();
+            re * re + im * im
+        };
+        10.0 * (part(self.b0, self.b1, self.b2) / part(1.0, self.a1, self.a2)).max(1e-9).log10()
+    }
+
+    pub fn run(&mut self, buf: &mut [[f32; 2]]) {
         let Biquad { b0, b1, b2, a1, a2, mut z } = *self;
         for f in buf.iter_mut() {
             for ch in 0..2 {
@@ -68,6 +91,20 @@ impl Biquad {
             }
         }
         self.z = z;
+    }
+}
+
+/// Mix with separate gains for left to left, left to right, right to left and right to right.
+pub fn add_wired(out: &mut [[f32; 2]], src: &[[f32; 2]], from: [f32; 4], to: [f32; 4]) {
+    if from == [0.0; 4] && to == [0.0; 4] {
+        return;
+    }
+    let n = out.len() as f32;
+    for (i, (o, s)) in out.iter_mut().zip(src).enumerate() {
+        let k = (i + 1) as f32 / n;
+        let g = |w: usize| from[w] + (to[w] - from[w]) * k;
+        o[0] += s[0] * g(0) + s[1] * g(2);
+        o[1] += s[0] * g(1) + s[1] * g(3);
     }
 }
 
@@ -83,7 +120,39 @@ pub struct Tone {
     pub mono: bool,
 }
 
+/// Timing and ranges most people never need to touch.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Fine {
+    pub gate_hold: f32,
+    pub gate_close: f32,
+    pub even_ratio: f32,
+    pub even_attack: f32,
+    pub even_release: f32,
+    pub reverb_size: f32,
+    pub reverb_tone: f32,
+    pub echo_ms: f32,
+    pub echo_repeat: f32,
+}
+
+impl Default for Fine {
+    fn default() -> Self {
+        Self {
+            gate_hold: 120.0,
+            gate_close: 60.0,
+            even_ratio: 6.0,
+            even_attack: 5.0,
+            even_release: 120.0,
+            reverb_size: 0.65,
+            reverb_tone: 0.5,
+            echo_ms: 320.0,
+            echo_repeat: 0.45,
+        }
+    }
+}
+
 pub struct StripDsp {
+    pub fine: Fine,
     rate: f32,
     tone: Tone,
     eq: [Biquad; 3],
@@ -96,7 +165,17 @@ pub struct StripDsp {
 
 impl StripDsp {
     pub fn new(rate: f32) -> Self {
-        Self { rate, tone: Tone::default(), eq: [Biquad::default(); 3], gate_env: 0.0, gate_gain: 1.0, gate_hold: 0.0, comp_env: 0.0, comp_gain: 1.0 }
+        Self {
+            fine: Fine::default(),
+            rate,
+            tone: Tone::default(),
+            eq: [Biquad::default(); 3],
+            gate_env: 0.0,
+            gate_gain: 1.0,
+            gate_hold: 0.0,
+            comp_env: 0.0,
+            comp_gain: 1.0,
+        }
     }
 
     pub fn run(&mut self, buf: &mut [[f32; 2]], t: Tone) {
@@ -140,11 +219,11 @@ impl StripDsp {
             let p = peak(c);
             self.gate_env = p.max(self.gate_env * (-step / 0.02).exp());
             if self.gate_env >= thr {
-                self.gate_hold = 0.12;
+                self.gate_hold = self.fine.gate_hold / 1000.0;
             } else {
                 self.gate_hold -= step;
             }
-            let (goal, tau) = if self.gate_hold > 0.0 { (1.0, 0.001) } else { (0.0, 0.06) };
+            let (goal, tau) = if self.gate_hold > 0.0 { (1.0, 0.001) } else { (0.0, self.fine.gate_close.max(1.0) / 1000.0) };
             let g = goal + (self.gate_gain - goal) * (-step / tau).exp();
             ramp(c, self.gate_gain, g);
             self.gate_gain = g;
@@ -153,12 +232,12 @@ impl StripDsp {
 
     fn comp(&mut self, buf: &mut [[f32; 2]], amount: f32) {
         let thr = -8.0 - 22.0 * amount;
-        let ratio = 1.0 + 5.0 * amount;
+        let ratio = 1.0 + (self.fine.even_ratio - 1.0).max(0.0) * amount;
         let makeup = 9.0 * amount;
         let step = SUB as f32 / self.rate;
         for c in buf.chunks_mut(SUB) {
             let p = peak(c);
-            let tau = if p > self.comp_env { 0.005 } else { 0.12 };
+            let tau = if p > self.comp_env { self.fine.even_attack.max(0.1) / 1000.0 } else { self.fine.even_release.max(1.0) / 1000.0 };
             self.comp_env = p + (self.comp_env - p) * (-step / tau).exp();
             let over = (20.0 * self.comp_env.max(1e-6).log10() - thr).max(0.0);
             let g = db(makeup - over * (1.0 - 1.0 / ratio));
@@ -178,17 +257,16 @@ impl Limiter {
     pub fn new(rate: f32) -> Self {
         Self { gain: 1.0, release: 1.0 - (-1.0 / (0.08 * rate)).exp() }
     }
-    pub fn run(&mut self, buf: &mut [[f32; 2]]) {
-        const CEIL: f32 = 0.97;
-        if self.gain > 0.9999 && peak(buf) <= CEIL {
+    pub fn run(&mut self, buf: &mut [[f32; 2]], ceil: f32) {
+        if self.gain > 0.9999 && peak(buf) <= ceil {
             self.gain = 1.0;
             return;
         }
         for f in buf.iter_mut() {
             self.gain += (1.0 - self.gain) * self.release;
             let p = f[0].abs().max(f[1].abs());
-            if p * self.gain > CEIL {
-                self.gain = CEIL / p;
+            if p * self.gain > ceil {
+                self.gain = ceil / p;
             }
             f[0] *= self.gain;
             f[1] *= self.gain;
@@ -215,18 +293,6 @@ pub fn ramp(buf: &mut [[f32; 2]], from: f32, to: f32) {
         let g = from + d * (i + 1) as f32;
         f[0] *= g;
         f[1] *= g;
-    }
-}
-
-pub fn add_ramp(out: &mut [[f32; 2]], src: &[[f32; 2]], from: f32, to: f32) {
-    if from == 0.0 && to == 0.0 {
-        return;
-    }
-    let d = (to - from) / out.len() as f32;
-    for (i, (o, s)) in out.iter_mut().zip(src).enumerate() {
-        let g = from + d * (i + 1) as f32;
-        o[0] += s[0] * g;
-        o[1] += s[1] * g;
     }
 }
 
@@ -285,7 +351,7 @@ mod tests {
         let mut b = sine(200.0, 4.0, 48000);
         let mut l = Limiter::new(48000.0);
         for c in b.chunks_mut(256) {
-            l.run(c);
+            l.run(c, 0.97);
         }
         assert!(peak(&b) <= 0.971);
     }

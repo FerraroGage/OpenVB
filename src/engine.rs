@@ -1,7 +1,9 @@
 //! Shared state and the mixer itself. The UI writes atomics, the audio thread reads
 //! them, so moving a fader can never make the audio wait.
 
-use crate::dsp::{self, Limiter, StripDsp, Tone};
+use crate::dsp::{self, Biquad, Fine, Limiter, Shape, StripDsp, Tone};
+use crate::fx::{Cleaner, Delay, Denoise, Echo, Reverb};
+use crate::link::Link;
 use crate::resample::{Reader, Stats};
 use rtrb::Producer;
 use serde::{Deserialize, Serialize};
@@ -10,8 +12,11 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub const STRIPS: usize = 6;
-pub const OUTS: usize = 4;
+pub const STRIPS: usize = 8;
+pub const OUTS: usize = 8;
+pub const BANDS: usize = 6;
+/// The output called "Chat mic" to begin with.
+pub const CHAT: usize = 3;
 const BLOCK: usize = 256;
 
 #[derive(Default)]
@@ -50,6 +55,13 @@ pub enum Source {
     AllPc,
     /// One program, by .exe name.
     App(String),
+    /// An audio file, played once.
+    File(String),
+    /// A VBAN stream from another device, by name.
+    Net {
+        stream: String,
+        port: u16,
+    },
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
@@ -60,6 +72,12 @@ pub enum Output {
     Device {
         id: String,
         name: String,
+    },
+    /// Sent to another device as a VBAN stream.
+    Net {
+        host: String,
+        port: u16,
+        stream: String,
     },
 }
 
@@ -127,7 +145,14 @@ impl<T: Clone + PartialEq> Slot<T> {
     }
 }
 
-#[derive(Default)]
+/// Left to left and right to right.
+pub const STRAIGHT: u32 = 0b1001;
+
+/// Turn a simple on/off list of outputs into wires.
+pub fn straight(routes: u32) -> u32 {
+    (0..OUTS).filter(|o| routes >> o & 1 == 1).fold(0, |w, o| w | STRAIGHT << (o * 4))
+}
+
 pub struct StripParams {
     pub gain_db: AtomicF32,
     pub low: AtomicF32,
@@ -136,10 +161,21 @@ pub struct StripParams {
     pub gate: AtomicF32,
     pub comp: AtomicF32,
     pub pan: AtomicF32,
+    pub denoise: AtomicF32,
+    /// 0 is off, 1 holds the source under -40 dB.
+    pub limit: AtomicF32,
+    pub reverb: AtomicF32,
+    pub echo: AtomicF32,
     pub mono: AtomicBool,
     pub mute: AtomicBool,
     pub solo: AtomicBool,
-    pub routes: AtomicU32,
+    /// Four bits per output: left to left, left to right, right to left, right to right.
+    pub wires: AtomicU32,
+    pub eq: Mutex<[Band; BANDS]>,
+    pub fine: Mutex<Fine>,
+    /// Goes up whenever `eq` or `fine` changes.
+    pub fine_gen: AtomicU32,
+    pub cleaner: Mutex<Cleaner>,
     /// Routes switched off because they would howl.
     pub blocked: AtomicU32,
     pub meter: [AtomicF32; 2],
@@ -148,24 +184,132 @@ pub struct StripParams {
 impl StripParams {
     /// Back to a blank strip, so nothing hidden keeps affecting the mix.
     pub fn reset(&self) {
-        for v in [&self.gain_db, &self.low, &self.mid, &self.high, &self.gate, &self.comp, &self.pan] {
+        for v in [&self.gain_db, &self.low, &self.mid, &self.high, &self.gate, &self.comp, &self.pan, &self.denoise, &self.limit, &self.reverb, &self.echo] {
             v.set(0.0);
         }
         for v in [&self.mono, &self.mute, &self.solo] {
             v.store(false, Relaxed);
         }
-        self.routes.store(0, Relaxed);
+        self.wires.store(0, Relaxed);
+        *self.eq.lock().unwrap() = flat_eq();
+        *self.fine.lock().unwrap() = Fine::default();
+        *self.cleaner.lock().unwrap() = Cleaner::default();
+        self.fine_gen.fetch_add(1, Relaxed);
+    }
+
+    /// Is any wire going to this output?
+    pub fn goes_to(&self, o: usize) -> bool {
+        self.wires.load(Relaxed) >> (o * 4) & 15 != 0
+    }
+    pub fn toggle(&self, o: usize) {
+        let w = self.wires.load(Relaxed);
+        let on = if self.goes_to(o) { 0 } else { STRAIGHT };
+        self.wires.store(w & !(15 << (o * 4)) | on << (o * 4), Relaxed);
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Band {
+    pub on: bool,
+    pub shape: Shape,
+    pub freq: f32,
+    pub gain: f32,
+    pub q: f32,
+}
+
+pub fn flat_eq() -> [Band; BANDS] {
+    let b = |shape, freq| Band { on: false, shape, freq, gain: 0.0, q: 0.7 };
+    [b(Shape::LowShelf, 80.0), b(Shape::Peak, 250.0), b(Shape::Peak, 800.0), b(Shape::Peak, 2500.0), b(Shape::Peak, 6000.0), b(Shape::HighShelf, 10000.0)]
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Action {
+    MuteSource,
+    PushToTalk,
+    MuteOutput,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Shortcut {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// Windows virtual-key code. 0 means not set yet.
+    pub key: u16,
+    pub action: Action,
+    pub target: usize,
+}
+
+/// Runs a shortcut when its key goes down or up.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn press(sh: &Shared, s: &Shortcut, down: bool) {
+    let mute = match s.action {
+        Action::MuteOutput => sh.outs.get(s.target).map(|o| &o.mute),
+        _ => sh.strips.get(s.target).map(|p| &p.mute),
+    };
+    match (mute, s.action) {
+        (Some(m), Action::PushToTalk) => m.store(!down, Relaxed),
+        (Some(m), _) if down => {
+            m.fetch_xor(true, Relaxed);
+        }
+        _ => {}
+    }
+}
+
 pub struct OutParams {
     pub gain_db: AtomicF32,
+    pub mono: AtomicBool,
+    pub delay_ms: AtomicF32,
+    pub eq: Mutex<[Band; BANDS]>,
+    /// Goes up whenever `eq` changes, so the audio thread knows to look.
+    pub eq_gen: AtomicU32,
     pub mute: AtomicBool,
     pub meter: [AtomicF32; 2],
 }
 
-#[derive(Clone, Default, PartialEq, Debug)]
+impl Default for StripParams {
+    fn default() -> Self {
+        Self {
+            gain_db: Default::default(),
+            low: Default::default(),
+            mid: Default::default(),
+            high: Default::default(),
+            gate: Default::default(),
+            comp: Default::default(),
+            pan: Default::default(),
+            denoise: Default::default(),
+            limit: Default::default(),
+            reverb: Default::default(),
+            echo: Default::default(),
+            mono: Default::default(),
+            mute: Default::default(),
+            solo: Default::default(),
+            wires: Default::default(),
+            eq: Mutex::new(flat_eq()),
+            fine: Default::default(),
+            fine_gen: Default::default(),
+            cleaner: Default::default(),
+            blocked: Default::default(),
+            meter: Default::default(),
+        }
+    }
+}
+
+impl Default for OutParams {
+    fn default() -> Self {
+        Self {
+            gain_db: Default::default(),
+            mono: Default::default(),
+            delay_ms: Default::default(),
+            eq: Mutex::new(flat_eq()),
+            eq_gen: Default::default(),
+            mute: Default::default(),
+            meter: Default::default(),
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Device {
     pub id: String,
     pub name: String,
@@ -204,7 +348,11 @@ pub struct Shared {
     pub delay_ms: AtomicF32,
     pub quit: AtomicBool,
     pub visible: AtomicBool,
-    pub hotkeys: AtomicBool,
+    pub shortcuts: Mutex<Vec<Shortcut>>,
+    pub link: Mutex<Link>,
+    pub recording: [AtomicBool; OUTS],
+    /// One line for the window to show, such as where a recording went.
+    pub message: Mutex<String>,
     pub devices: Mutex<Devices>,
     pub apps: Mutex<Vec<App>>,
     pub cmds: Mutex<Vec<Cmd>>,
@@ -233,6 +381,8 @@ impl Stop<'_> {
 enum Plug {
     Input(usize, Option<Box<Reader>>),
     Output(usize, Option<Producer<[f32; 2]>>),
+    Record(usize, Option<Producer<[f32; 2]>>),
+    Clean(usize, Box<nnnoiseless::DenoiseState<'static>>, Option<f32>),
 }
 
 /// Handed to device threads so they can connect themselves to the mixer.
@@ -250,6 +400,10 @@ impl Patch {
     #[cfg(windows)]
     pub fn latency(&self) -> Latency {
         *self.shared.latency.lock().unwrap()
+    }
+
+    pub fn waiting(&self, why: &str) {
+        self.shared.in_slots[self.index].set_status(Status::Waiting(why.into()));
     }
 
     /// Called by an input once its device is open. `period` is in frames.
@@ -281,6 +435,55 @@ impl Patch {
     }
 }
 
+struct StripFx {
+    denoise: Denoise,
+    reverb: Reverb,
+    echo: Echo,
+    limit: Limiter,
+    eq: Eq,
+}
+
+impl StripFx {
+    fn new(rate: f32) -> Self {
+        Self { denoise: Denoise::new(rate), reverb: Reverb::new(rate), echo: Echo::new(rate), limit: Limiter::new(rate), eq: Eq::new() }
+    }
+}
+
+/// The six-band EQ, with the change counter it last acted on.
+struct Eq {
+    bands: [Biquad; BANDS],
+    on: [bool; BANDS],
+    seen: u32,
+}
+
+impl Eq {
+    fn new() -> Self {
+        Self { bands: Default::default(), on: [false; BANDS], seen: u32::MAX }
+    }
+    fn load(&mut self, rate: f32, bands: &[Band; BANDS]) {
+        for (k, b) in bands.iter().enumerate() {
+            self.bands[k].set(b.shape, rate, b.freq, b.q, b.gain);
+            self.on[k] = b.on;
+        }
+    }
+    fn run(&mut self, buf: &mut [[f32; 2]]) {
+        for (f, _) in self.bands.iter_mut().zip(self.on).filter(|(_, on)| *on) {
+            f.run(buf);
+        }
+    }
+}
+
+struct OutFx {
+    delay: Delay,
+    eq: Eq,
+}
+
+impl OutFx {
+    fn new(rate: f32) -> Self {
+        Self { delay: Delay::new(rate), eq: Eq::new() }
+    }
+}
+
 pub struct Mixer {
     shared: Arc<Shared>,
     rx: Receiver<Plug>,
@@ -288,9 +491,12 @@ pub struct Mixer {
     rate: u32,
     inputs: [Option<Box<Reader>>; STRIPS],
     aux: [Option<Producer<[f32; 2]>>; OUTS],
+    tape: [Option<Producer<[f32; 2]>>; OUTS],
+    fx: [StripFx; STRIPS],
+    out_fx: [OutFx; OUTS],
     dsp: [StripDsp; STRIPS],
     limit: [Limiter; OUTS],
-    sends: [[f32; OUTS]; STRIPS],
+    sends: [[[f32; 4]; OUTS]; STRIPS],
     strip_gain: [f32; STRIPS],
     out_gain: [f32; OUTS],
     buses: [[[f32; 2]; BLOCK]; OUTS],
@@ -305,9 +511,12 @@ impl Mixer {
             rate,
             inputs: Default::default(),
             aux: Default::default(),
+            tape: Default::default(),
+            fx: std::array::from_fn(|_| StripFx::new(rate as f32)),
+            out_fx: std::array::from_fn(|_| OutFx::new(rate as f32)),
             dsp: std::array::from_fn(|_| StripDsp::new(rate as f32)),
             limit: std::array::from_fn(|_| Limiter::new(rate as f32)),
-            sends: [[0.0; OUTS]; STRIPS],
+            sends: [[[0.0; 4]; OUTS]; STRIPS],
             strip_gain: [0.0; STRIPS],
             out_gain: [0.0; OUTS],
             buses: [[[0.0; 2]; BLOCK]; OUTS],
@@ -322,6 +531,14 @@ impl Mixer {
             self.limit = std::array::from_fn(|_| Limiter::new(rate as f32));
             self.inputs = Default::default();
             self.aux = Default::default();
+            self.tape = Default::default();
+            for fx in &mut self.fx {
+                // Keep the noise model that was loaded for this strip.
+                let old = std::mem::replace(fx, StripFx::new(rate as f32));
+                fx.denoise = old.denoise;
+                fx.denoise.set_rate(rate as f32);
+            }
+            self.out_fx = std::array::from_fn(|_| OutFx::new(rate as f32));
         }
         self.shared.rate.store(rate, Relaxed);
     }
@@ -334,6 +551,8 @@ impl Mixer {
             let old = match p {
                 Plug::Input(i, r) => Plug::Input(i, std::mem::replace(&mut self.inputs[i], r)),
                 Plug::Output(i, w) => Plug::Output(i, std::mem::replace(&mut self.aux[i], w)),
+                Plug::Record(i, w) => Plug::Record(i, std::mem::replace(&mut self.tape[i], w)),
+                Plug::Clean(i, m, hum) => Plug::Clean(i, self.fx[i].denoise.swap(m, hum), hum),
             };
             let _ = self.trash.send(old);
         }
@@ -358,38 +577,86 @@ impl Mixer {
         let mut tmp = [[0f32; 2]; BLOCK];
         for (i, p) in shared.strips.iter().enumerate() {
             let Some(rd) = self.inputs[i].as_mut() else {
-                self.sends[i] = [0.0; OUTS];
+                self.sends[i] = [[0.0; 4]; OUTS];
                 continue;
             };
             let buf = &mut tmp[..n];
             rd.pull(buf);
+            let fx = &mut self.fx[i];
+            let clean = p.denoise.get();
+            if clean > 0.0 {
+                fx.denoise.run(buf, clean);
+            }
             self.dsp[i].run(
                 buf,
                 Tone { low: p.low.get(), mid: p.mid.get(), high: p.high.get(), gate: p.gate.get(), comp: p.comp.get(), pan: p.pan.get(), mono: p.mono.load(Relaxed) },
             );
+            let gen = p.fine_gen.load(Relaxed);
+            if gen != fx.eq.seen {
+                if let (Ok(bands), Ok(fine)) = (p.eq.try_lock(), p.fine.try_lock()) {
+                    fx.eq.load(self.rate as f32, &bands);
+                    self.dsp[i].fine = *fine;
+                    fx.eq.seen = gen;
+                }
+            }
+            fx.eq.run(buf);
+            let fine = self.dsp[i].fine;
+            let (echo, reverb, limit) = (p.echo.get(), p.reverb.get(), p.limit.get());
+            if echo > 0.0 {
+                fx.echo.run(buf, echo, fine.echo_ms, fine.echo_repeat);
+            }
+            if reverb > 0.0 {
+                fx.reverb.run(buf, reverb, fine.reverb_size, fine.reverb_tone);
+            }
             let g = level(p.gain_db.get());
             dsp::ramp(buf, self.strip_gain[i], g);
             self.strip_gain[i] = g;
+            if limit > 0.0 {
+                fx.limit.run(buf, dsp::db(-40.0 * limit));
+            }
             let pk = dsp::peak2(buf);
             p.meter[0].raise(pk[0]);
             p.meter[1].raise(pk[1]);
             let on = !p.mute.load(Relaxed) && (!any_solo || p.solo.load(Relaxed));
-            let routes = if on { p.routes.load(Relaxed) & !p.blocked.load(Relaxed) } else { 0 };
+            let (wires, blocked) = (p.wires.load(Relaxed), p.blocked.load(Relaxed));
             for o in 0..OUTS {
-                let g = if routes >> o & 1 == 1 { 1.0 } else { 0.0 };
-                dsp::add_ramp(&mut self.buses[o][..n], buf, self.sends[i][o], g);
+                let live = on && blocked >> o & 1 == 0;
+                let g = std::array::from_fn(|k| if live && wires >> (o * 4 + k) & 1 == 1 { 1.0 } else { 0.0 });
+                dsp::add_wired(&mut self.buses[o][..n], buf, self.sends[i][o], g);
                 self.sends[i][o] = g;
             }
         }
         for (o, p) in shared.outs.iter().enumerate() {
             let buf = &mut self.buses[o][..n];
+            let fx = &mut self.out_fx[o];
+            if p.mono.load(Relaxed) {
+                for f in buf.iter_mut() {
+                    *f = [(f[0] + f[1]) * 0.5; 2];
+                }
+            }
+            let gen = p.eq_gen.load(Relaxed);
+            if gen != fx.eq.seen {
+                // If the window is mid-change, keep the old curve and look again next block.
+                if let Ok(bands) = p.eq.try_lock() {
+                    fx.eq.load(self.rate as f32, &bands);
+                    fx.eq.seen = gen;
+                }
+            }
+            fx.eq.run(buf);
             let g = if p.mute.load(Relaxed) { 0.0 } else { level(p.gain_db.get()) };
             dsp::ramp(buf, self.out_gain[o], g);
             self.out_gain[o] = g;
-            self.limit[o].run(buf);
+            self.limit[o].run(buf, 0.97);
             let pk = dsp::peak2(buf);
             p.meter[0].raise(pk[0]);
             p.meter[1].raise(pk[1]);
+            if let Some(w) = self.tape[o].as_mut() {
+                for f in buf.iter() {
+                    let _ = w.push(*f);
+                }
+            }
+            // Always running, so turning the delay up never plays old sound.
+            fx.delay.run(buf, (p.delay_ms.get() * self.rate as f32 / 1000.0) as usize);
             if let Some(w) = self.aux[o].as_mut() {
                 for f in buf.iter() {
                     let _ = w.push(*f);
@@ -430,6 +697,7 @@ fn level(gain_db: f32) -> f32 {
 pub struct Engine {
     pub shared: Arc<Shared>,
     threads: Vec<std::thread::JoinHandle<()>>,
+    tx: Sender<Plug>,
 }
 
 impl Engine {
@@ -482,7 +750,22 @@ impl Engine {
                             stop.nap(3_600_000);
                             continue;
                         }
-                        let r = crate::backend::run_input(&want, &patch, &stop);
+                        let r = match &want {
+                            Source::File(p) => {
+                                let r = crate::extra::play_file(p, &patch, &stop);
+                                if r.is_ok() && !stop.now() {
+                                    let _ = patch.tx.send(Plug::Input(i, None));
+                                    patch.waiting("Finished. Pick it again to replay");
+                                    stop.nap(86_400_000);
+                                }
+                                r
+                            }
+                            Source::Net { stream, port } => {
+                                patch.waiting("Waiting for sound from the network");
+                                crate::extra::receive(stream, *port, &patch, &stop)
+                            }
+                            _ => crate::backend::run_input(&want, &patch, &stop),
+                        };
                         let _ = patch.tx.send(Plug::Input(i, None));
                         if let Err(e) = r {
                             slot.set_status(Status::Waiting(e));
@@ -509,7 +792,10 @@ impl Engine {
                             stop.nap(3_600_000);
                             continue;
                         }
-                        let r = crate::backend::run_output(&want, &patch, &stop);
+                        let r = match &want {
+                            Output::Net { host, port, stream } => crate::extra::send(host, *port, stream, &patch, &stop),
+                            _ => crate::backend::run_output(&want, &patch, &stop),
+                        };
                         let _ = patch.tx.send(Plug::Output(i, None));
                         if let Err(e) = r {
                             slot.set_status(Status::Waiting(e));
@@ -530,10 +816,44 @@ impl Engine {
                 });
             }),
         );
-        Self { shared, threads }
+        Self { shared, threads, tx }
+    }
+
+    /// Load the noise model a strip asks for. Runs on the caller's thread, then hands it over.
+    pub fn load_cleaner(&self, i: usize) {
+        let want = self.shared.strips[i].cleaner.lock().unwrap().clone();
+        match want.build() {
+            Ok(m) => {
+                let _ = self.tx.send(Plug::Clean(i, m, want.hum()));
+            }
+            Err(e) => *self.shared.message.lock().unwrap() = e,
+        }
+    }
+
+    /// Start or stop recording an output to a WAV file.
+    pub fn record(&mut self, o: usize, name: &str) {
+        let sh = self.shared.clone();
+        if sh.recording[o].fetch_xor(true, Relaxed) {
+            return;
+        }
+        let rate = sh.rate.load(Relaxed);
+        let (w, rx) = crate::resample::queue(rate as usize * 2);
+        let _ = self.tx.send(Plug::Record(o, Some(w)));
+        let (tx, name) = (self.tx.clone(), name.to_string());
+        self.threads.retain(|t| !t.is_finished());
+        self.threads.push(std::thread::spawn(move || {
+            let done = crate::extra::record(&sh, o, &name, rate, rx);
+            sh.recording[o].store(false, Relaxed);
+            let _ = tx.send(Plug::Record(o, None));
+            *sh.message.lock().unwrap() = match done {
+                Ok(p) => format!("Saved {}", p.display()),
+                Err(e) => format!("Recording stopped: {e}"),
+            };
+        }));
     }
 
     pub fn stop(&mut self) {
+        self.shared.recording.iter().for_each(|r| r.store(false, Relaxed));
         self.shared.quit.store(true, Relaxed);
         for t in self.threads.drain(..) {
             let _ = t.join();
@@ -545,7 +865,7 @@ impl Engine {
 fn housekeeping(sh: &Shared) {
     let d = sh.devices.lock().unwrap().clone();
     let outs: [Device; OUTS] = std::array::from_fn(|o| match sh.out_slots[o].get() {
-        Output::None => Device::default(),
+        Output::None | Output::Net { .. } => Device::default(),
         Output::Default => d.default_out.clone(),
         Output::Device { id, name } => Device { id, name },
     });
@@ -579,7 +899,7 @@ pub fn howls(src: &Source, out: &Device, default_mic: &Device) -> bool {
 }
 
 /// A virtual cable's two ends share the name in brackets: "CABLE Output (X)" / "CABLE Input (X)".
-fn same_cable(mic: &str, out: &str) -> bool {
+pub fn same_cable(mic: &str, out: &str) -> bool {
     let tag = |s: &str| s.split_once('(').map(|(a, b)| (a.to_lowercase(), b.to_lowercase()));
     match (tag(mic), tag(out)) {
         (Some((ma, mb)), Some((oa, ob))) => mb == ob && ma.contains("cable") && oa.contains("cable"),
@@ -621,8 +941,8 @@ mod tests {
         let mut a = p[0].input(48000, 480, false);
         let mut b = p[1].input(48000, 480, false);
         let mut o2 = p[1].output(48000, 480);
-        sh.strips[0].routes.store(0b01, Relaxed);
-        sh.strips[1].routes.store(0b10, Relaxed);
+        sh.strips[0].wires.store(straight(0b01), Relaxed);
+        sh.strips[1].wires.store(straight(0b10), Relaxed);
         let mut step = |sh: &Shared| {
             let mut out = [[0f32; 2]; 480];
             let mut two = [[0f32; 2]; 480];
@@ -639,7 +959,12 @@ mod tests {
         };
         let near = |x: (f32, f32), y: (f32, f32)| assert!((x.0 - y.0).abs() < 0.002 && (x.1 - y.1).abs() < 0.002, "{x:?} {y:?}");
         near(step(&sh), (0.25, 0.5));
-        sh.strips[0].routes.store(0b11, Relaxed);
+        sh.strips[0].wires.store(straight(0b11), Relaxed);
+        near(step(&sh), (0.25, 0.75));
+        // Only the left side, sent to the right.
+        let was = sh.strips[0].wires.swap(0b0010, Relaxed);
+        near(step(&sh), (0.0, 0.5));
+        sh.strips[0].wires.store(was, Relaxed);
         near(step(&sh), (0.25, 0.75));
         sh.strips[1].mute.store(true, Relaxed);
         near(step(&sh), (0.25, 0.25));
@@ -650,19 +975,23 @@ mod tests {
         near(step(&sh), (0.0, 0.0));
     }
 
-    /// Six strips, every effect on, every route on.
+    /// Every strip, every effect on, every route on.
     #[test]
     fn worst_case_cpu() {
         let sh = Arc::new(Shared::default());
         let (mut m, p) = test_mixer(sh.clone());
         let mut tx: Vec<_> = p.iter().map(|p| p.input(48000, 480, false)).collect();
         for s in &sh.strips {
-            s.routes.store(15, Relaxed);
+            s.wires.store(straight(255), Relaxed);
             for v in [&s.low, &s.mid, &s.high] {
                 v.set(4.0);
             }
+            s.eq.lock().unwrap().iter_mut().for_each(|b| b.on = true);
             s.gate.set(0.3);
             s.comp.set(0.5);
+            for v in [&s.denoise, &s.reverb, &s.echo, &s.limit] {
+                v.set(0.3);
+            }
         }
         let mut out = [[0f32; 2]; 480];
         let (mut spent, mut worst) = (Duration::ZERO, Duration::ZERO);
