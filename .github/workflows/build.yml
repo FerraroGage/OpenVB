@@ -34,5 +34,5 @@ jobs:
           zip="OpenVB-${GITHUB_REF_NAME#v}-windows.zip"
           7z a "$zip" OpenVB
           gh release view "$GITHUB_REF_NAME" ||
-            gh release create "$GITHUB_REF_NAME" --prerelease --title "OpenVB ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
+            gh release create "$GITHUB_REF_NAME" --title "OpenVB ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
           gh release upload "$GITHUB_REF_NAME" "$zip" setup/OpenVB-*-setup.exe --clobber

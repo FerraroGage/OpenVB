@@ -1,4 +1,4 @@
-Give any part of the mixer its own window, see and pause what's playing, and equalize everything from one place. OpenVB has still had very little testing on real PCs.
+Give any part of the mixer its own window, see and pause what's playing, and equalize everything from one place. This is the first version out of beta.
 
 **To install:** download the setup file below and run it. It doesn't need an admin password. Windows may warn that the publisher is unknown, because the file isn't signed. If you'd rather not install, use the zip.
 

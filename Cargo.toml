@@ -1,6 +1,6 @@
 [package]
 name = "openvb"
-version = "0.5.0-beta"
+version = "0.5.0"
 edition = "2021"
 description = "A small, low-latency audio mixer for Windows"
 license = "MIT"

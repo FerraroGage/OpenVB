@@ -5,8 +5,7 @@ all PC sound, files, network) into up to eight outputs.
 
 ![The simple view](docs/simple.png)
 
-This is an early beta with very little testing on real PCs so far. If something breaks, open an
-issue with a screenshot of the Advanced view.
+If something breaks, open an issue with a screenshot of the Advanced view.
 
 Download `OpenVB-...-setup.exe` from [Releases](../../releases) and run it. It installs just for you, so it
 doesn't need an admin password. To update, run the new setup. To remove it, use Windows Settings, then Apps. Prefer not to install? Take the zip and run `openvb.exe` from anywhere.
