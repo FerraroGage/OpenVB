@@ -1,13 +1,17 @@
-First public beta. It has had very little testing on real PCs, so expect some rough edges.
+Second public beta. The new features have had very little testing on real PCs.
 
 **To run it:** download the zip below, unzip it and open `openvb.exe`. Windows may warn that the publisher is unknown, because the file isn't signed.
 
-- Up to six sources: mics, single programs or all PC sound
-- Up to four outputs, each with its own fader and limiter
-- Tone knobs, noise gate, compressor, pan, solo and mono under Advanced
-- Volume sliders for each running program
-- Console, Channels and Compact views
+New:
 
-Sending the mix to Discord or OBS needs a virtual cable such as VB-CABLE. The README has the steps. Capturing single programs needs Windows 10 version 2004 or newer.
+- Connect to Windows: OpenVB can be the PC's speakers and mic, and follows when you plug in a headset (needs a virtual cable)
+- Noise removal with eight choices, or load your own model
+- Limiter, reverb, echo and a six-band EQ on each source
+- EQ, mono, delay and WAV recording on each output
+- Sound files and VBAN network streams as sources
+- A wiring page that connects left and right separately
+- Settings page with looks, presets, shortcuts and hold-to-talk
+- Tray icon and start with Windows
+- Up to eight sources and eight outputs
 
-If it crackles, turn on Advanced and set Delay to Safe. If something breaks, open an issue with a screenshot of the Advanced view.
+If it crackles, open Settings, then Audio, and pick Safe. If something breaks, open an issue with a screenshot of the Advanced view.

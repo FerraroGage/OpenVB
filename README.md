@@ -1,7 +1,7 @@
 # OpenVB
 
-A small audio mixer for Windows, written in Rust. Mix up to six sources (mics, single programs
-or all PC sound) into up to four outputs.
+A small audio mixer for Windows, written in Rust. Mix up to eight sources (mics, single programs,
+all PC sound, files, network) into up to eight outputs.
 
 ![The simple view](docs/simple.png)
 
@@ -9,51 +9,73 @@ This is an early beta with very little testing on real PCs so far. If something 
 issue with a screenshot of the Advanced view.
 
 Download the zip from [Releases](../../releases), unzip it and run `openvb.exe`. Nothing to install.
-Windows may warn that the publisher is unknown, because the file isn't signed. Settings save to `%APPDATA%\OpenVB\settings.json`.
+Windows may warn that the publisher is unknown, because the file isn't signed. Settings save to
+`%APPDATA%\OpenVB\settings.json`.
 
 ## Using it
 
-- **+** on the left adds a source: a mic, one program, or everything on the PC.
-- **+** on the right adds an output. Click an output's name to rename it.
+- **+** on the left adds a source. **+** on the right adds an output. Click an output's name to rename it.
 - The buttons on each source choose which outputs hear it.
 - Drag faders and knobs, or scroll over them. Shift is finer. Double-click resets.
 - **Programs** at the bottom sets the Windows volume of each program.
-- **Advanced** shows tone knobs, gate, compressor ("Even"), pan, solo, mono, delay, mute hotkeys and stats.
-
-  ![The advanced view](docs/advanced.png)
-
-- The menu at the top right switches between Console, Channels and Compact.
+- **Advanced** shows tone knobs, noise removal, gate, compressor ("Even"), limiter, reverb, echo, pan,
+  solo and mono on each source, and mono, EQ, delay and recording on each output.
+- A source's menu has **Fine-tune**: a six-band EQ, eight kinds of noise removal (or your own RNNoise
+  model), and timing for the gate, compressor, reverb and echo.
+- Recordings are 24-bit WAV files in `Music\OpenVB`.
 
 A red line through an output button means that route would feed back, so it is off.
 
-## Sending the mix to Discord, OBS or a game
+![The advanced view](docs/advanced.png)
 
-Windows only lets a signed driver create a new microphone, so OpenVB doesn't add one.
-Use a virtual cable such as VB-CABLE:
+## Settings
 
-1. Set the "Chat mic" output to `CABLE Input`.
-2. In Discord, choose `CABLE Output` as the microphone.
+- **Looks**: layouts, color themes and an accent color. Save your own.
+- **Presets**: save and load the whole mixer, or give one source a ready-made sound.
+- **Windows**: make OpenVB the PC's speakers and mic, start with Windows, hide by the clock.
+- **Shortcuts**: mute or hold-to-talk keys that work inside any program.
+- **Wiring**: connect left and right separately, any plug to any plug.
+- **Audio**: delay, dropouts and restarting the devices.
 
-Capturing a program copies its sound; you still hear the original. To control what you hear
-as well, make `CABLE Input` the default Windows output, then add `CABLE Output` as a source
-and send it to Main. Use a second cable if you also need the chat mic.
+![The wiring page](docs/wiring.png)
+
+## Connecting it to Windows
+
+Windows only lets a signed driver create a new speaker or microphone, so OpenVB uses a virtual cable.
+
+1. Install [VB-CABLE](https://vb-audio.com/Cable/) and restart the PC.
+2. Open Settings, then Windows, and turn on **PC sound** or **My mic**. Both at once takes two cables.
+
+OpenVB sets the Windows defaults, follows along when you plug in a headset, and puts your own devices
+back when you quit. If it ever crashes, open it again or pick your speakers in Windows Sound settings.
+
+Without a cable you can still add single programs. That copies their sound, so you also hear the
+original.
+
+## Network audio
+
+Sources and outputs can be VBAN streams (16-bit stereo, port 6980), for sending sound to another PC or
+phone. Windows will ask about the firewall the first time. Streams aren't encrypted, so keep them on a
+network you trust.
+
+## Not included
+
+ASIO, MIDI control, surround sound, plug-ins and Voicemeeter's remote control interface.
 
 ## Crackling?
 
-Turn on Advanced and set Delay to Safe. Sources and extra outputs also add a little buffer by
-themselves after a dropout.
+Open Settings, then Audio, and pick Safe. Mics and extra outputs also add a little buffer by themselves
+after a dropout.
 
 ## Building
 
-You need Rust 1.95 or newer.
-
-`cargo build --release` on Windows. `build-windows.sh` cross-compiles from Linux.
-
-Program capture needs Windows 10 version 2004 or newer.
+You need Rust 1.95 or newer. Run `cargo build --release` on Windows. `build-windows.sh` cross-compiles
+from Linux. Capturing single programs needs Windows 10 version 2004 or newer.
 
 ## License
 
-MIT. The font, IBM Plex Sans Condensed, is under the SIL Open Font License.
+MIT. The extra noise models are described in `assets/noise/README.txt`. The font, IBM Plex Sans
+Condensed, is under the SIL Open Font License.
 
-OpenVB is an independent project. It isn't made by or connected to VB-Audio, and shares no code
-with Voicemeeter.
+OpenVB is an independent project. It isn't made by or connected to VB-Audio, and shares no code with
+Voicemeeter.

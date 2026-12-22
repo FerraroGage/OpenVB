@@ -22,6 +22,7 @@ jobs:
         run: |
           mkdir OpenVB
           cp target/release/openvb.exe LICENSE README.md assets/FONT-LICENSE.txt OpenVB/
+          cp assets/noise/README.txt OpenVB/NOISE-MODELS.txt
           zip="OpenVB-${GITHUB_REF_NAME#v}-windows.zip"
           7z a "$zip" OpenVB
           gh release view "$GITHUB_REF_NAME" ||
