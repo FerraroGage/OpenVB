@@ -23,13 +23,15 @@ fn wire(a: Pos2, b: Pos2, c: Color32, w: f32) -> CubicBezierShape {
 }
 
 impl Window {
-    pub fn wiring_page(&mut self, ui: &mut Ui, area: Rect) {
+    pub fn wiring_page(&mut self, ui: &mut Ui, area: Rect, title: bool) {
         let sh = self.engine.shared.clone();
         let t = th();
         let g = ui.painter().with_clip_rect(area);
-        g.text(area.min, Align2::LEFT_TOP, "Wiring", bold(17.0), t.text);
+        if title {
+            g.text(area.min, Align2::LEFT_TOP, "Wire map", bold(17.0), t.text);
+        }
         g.text(
-            area.min + vec2(0.0, 24.0),
+            area.min + vec2(0.0, if title { 24.0 } else { 4.0 }),
             Align2::LEFT_TOP,
             "Drag from plug to plug to connect. Click a wire to cut it. Scroll on a wire to change its level.",
             plain(14.0),
@@ -44,13 +46,13 @@ impl Window {
             }
         });
 
-        let field = Rect::from_min_max(area.min + vec2(0.0, 52.0), area.max);
+        let field = Rect::from_min_max(area.min + vec2(0.0, if title { 52.0 } else { 38.0 }), area.max);
         let (ins, outs) = (self.sources(), self.outputs());
         // Boxes nobody has moved line up on their own side.
         if self.config.map.len() != STRIPS + OUTS {
             self.config.map = vec![[-1.0, 0.0]; STRIPS + OUTS];
         }
-        let step = (field.height() / STRIPS as f32).min(BOX.y + 14.0);
+        let step = (field.height() / ins.len().max(outs.len()).max(1) as f32).min(BOX.y + 14.0);
         let place = |map: &[[f32; 2]], k: usize, row: usize| {
             let home = vec2(if k < STRIPS { 6.0 } else { field.width() - BOX.x - 6.0 }, row as f32 * step);
             let at = if map[k][0] < 0.0 { home } else { vec2(map[k][0], map[k][1]) };
@@ -69,15 +71,25 @@ impl Window {
                     self.config.map[if output { STRIPS + k } else { k }] = [at.x.max(0.0), at.y.max(0.0)];
                 }
                 let (name, meter, muted) = if output {
-                    (self.config.outs[k].name.clone(), &self.out_meter[k], sh.outs[k].mute.load(Relaxed))
+                    (self.config.outs[k].name.clone(), self.out_meter[k], sh.outs[k].mute.load(Relaxed))
                 } else {
-                    (short_source(&sh.in_slots[k].get()), &self.strip_meter[k], sh.strips[k].mute.load(Relaxed))
+                    (short_source(&sh.in_slots[k].get()), self.strip_meter[k], sh.strips[k].mute.load(Relaxed))
                 };
                 g.rect(r, crate::theme::ROUND, t.bg, Stroke::new(1.0, if resp.hovered() || resp.dragged() { t.dim } else { t.edge }), egui::StrokeKind::Inside);
                 let inner = r.shrink2(vec2(24.0, 6.0));
+                if !output {
+                    let src = sh.in_slots[k].get();
+                    self.paint_source(ui, &src, Rect::from_min_size(r.min + vec2(5.0, 6.0), vec2(20.0, 20.0)));
+                }
                 let align = if output { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER };
                 let text = pos2(if output { inner.left() } else { inner.right() }, r.top() + 16.0);
-                ui.painter().with_clip_rect(r.shrink(4.0).intersect(area)).text(text, align, name, bold(14.0), if muted { t.dim } else { t.text });
+                ui.painter().with_clip_rect(r.with_min_x(r.left() + if output { 4.0 } else { 28.0 }).with_max_x(r.right() - 4.0).intersect(area)).text(
+                    text,
+                    align,
+                    name,
+                    bold(14.0),
+                    if muted { t.dim } else { t.text },
+                );
                 for side in 0..2 {
                     let y = r.bottom() - 15.0 + side as f32 * 6.0;
                     let bar = Rect::from_min_max(pos2(inner.left(), y), pos2(inner.right(), y + 4.0));

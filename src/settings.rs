@@ -1,12 +1,12 @@
 //! The settings page, and the sound window for each output.
 use crate::config::{self, Config, Look, LookProfile};
-use crate::dsp::{Biquad, Fine, Shape};
+use crate::dsp::Fine;
 use crate::engine::*;
 use crate::fx::Cleaner;
 use crate::theme::{self, ink_on, th, Mode, Theme};
 use crate::ui::*;
 use crate::{link, shell};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, Sense, Shape as Draw, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, Sense, Stroke, Ui};
 use std::sync::atomic::Ordering::Relaxed;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -142,11 +142,12 @@ fn look_card(ui: &mut Ui, p: &LookProfile, current: bool) -> egui::Response {
             }
         }
         look => {
-            for k in 0..5 {
-                let w = inner.width() / 5.0;
+            let n = if look == Look::Slim { 8 } else { 5 };
+            for k in 0..n {
+                let w = inner.width() / n as f32;
                 let col = Rect::from_min_size(pos2(inner.left() + k as f32 * w, inner.top()), vec2(w - 3.0, inner.height()));
                 g.rect_filled(col, 1.0, c.panel);
-                let h = [0.55, 0.4, 0.65, 0.3, 0.5][k] * col.height();
+                let h = [0.55, 0.4, 0.65, 0.3, 0.5, 0.7, 0.45, 0.35][k] * col.height();
                 let bar = if look == Look::Console { col.shrink2(vec2(8.0, 3.0)).translate(vec2(3.0, 0.0)) } else { col.shrink(3.0) };
                 g.rect_filled(bar, 0.0, c.well);
                 g.rect_filled(bar.with_min_y(bar.bottom() - h), 0.0, c.flow);
@@ -226,7 +227,7 @@ impl Window {
         let main = Rect::from_min_max(pos2(side.right() + 10.0, area.top()), area.max);
         ui.painter().rect_filled(main, crate::theme::PANEL, th().panel);
         if self.set.page == Page::Wiring {
-            self.wiring_page(ui, main.shrink(12.0));
+            self.wiring_page(ui, main.shrink(12.0), true);
             return;
         }
         let mut c = ui.new_child(egui::UiBuilder::new().id_salt("page").max_rect(main.shrink(16.0)));
@@ -283,8 +284,8 @@ impl Window {
         section(ui, "Layout");
         let mut new = now.clone();
         ui.horizontal(|ui| {
-            for l in [Look::Console, Look::Channels, Look::Compact] {
-                if toggle(ui, vec2(92.0, 28.0), &format!("{l:?}"), now.look == l, th().accent).clicked() {
+            for l in Look::ALL {
+                if toggle(ui, vec2(108.0, 28.0), l.name(), now.look == l, th().accent).clicked() {
                     new.look = l;
                 }
             }
@@ -667,107 +668,107 @@ impl Window {
         let sh = self.engine.shared.clone();
         let p = &sh.strips[i];
         let mut open = true;
-        let (mut bands, mut f, mut clean) = (*p.eq.lock().unwrap(), *p.fine.lock().unwrap(), p.cleaner.lock().unwrap().clone());
-        let before = (bands, f);
+        let (mut f, mut clean) = (*p.fine.lock().unwrap(), p.cleaner.lock().unwrap().clone());
+        let before = f;
         let title = format!("Fine-tune {}", short_source(&sh.in_slots[i].get()));
-        egui::Window::new(title)
-            .id(egui::Id::unique("tune"))
-            .open(&mut open)
-            .resizable(false)
-            .collapsible(false)
-            .default_width(560.0)
-            .min_height((ctx.content_rect().height() - 120.0).clamp(200.0, 760.0))
-            .vscroll(true)
-            .show(ctx, |ui| {
-                let small = |ui: &mut Ui, name: &str, v: &mut f32, lo: f32, hi: f32, unit: &str| {
-                    ui.label(egui::RichText::new(name).color(th().dim));
-                    ui.add(egui::DragValue::new(v).range(lo..=hi).speed((hi - lo) / 300.0).suffix(unit).max_decimals(if hi > 20.0 { 0 } else { 2 }));
-                };
-                let percent = |ui: &mut Ui, name: &str, a: &AtomicF32| {
-                    let mut v = a.get() * 100.0;
-                    ui.label(egui::RichText::new(name).color(th().dim));
-                    ui.add(egui::DragValue::new(&mut v).range(0.0..=100.0).speed(0.5).suffix("%").max_decimals(0));
-                    a.set(v / 100.0);
-                };
-                section(ui, "Noise removal");
-                ui.horizontal(|ui| {
-                    percent(ui, "Amount", &p.denoise);
-                    let name = match &clean {
-                        Cleaner::File(p) => std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                        c => Cleaner::ALL.iter().find(|a| a.0 == *c).map(|a| a.1.to_string()).unwrap_or_default(),
+        let b = egui::ViewportBuilder::default()
+            .with_title(format!("{title} - OpenVB"))
+            .with_icon(self.badge.clone())
+            .with_decorations(false)
+            .with_inner_size([600.0, 580.0])
+            .with_min_inner_size([520.0, 300.0]);
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("tune"), b, |ui, _| {
+            crate::panes::window_bar(ui, &title, |_| {});
+            crate::frame::edges(ui.ctx());
+            open = !ui.ctx().input(|i| i.viewport().close_requested());
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(th().bg).inner_margin(14.0)).show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let small = |ui: &mut Ui, name: &str, v: &mut f32, lo: f32, hi: f32, unit: &str| {
+                        ui.label(egui::RichText::new(name).color(th().dim));
+                        ui.add(egui::DragValue::new(v).range(lo..=hi).speed((hi - lo) / 300.0).suffix(unit).max_decimals(if hi > 20.0 { 0 } else { 2 }));
                     };
-                    egui::ComboBox::from_id_salt("model").width(190.0).height(360.0).selected_text(name).show_ui(ui, |ui| {
-                        for (c, n, about) in Cleaner::ALL {
-                            if ui.selectable_label(clean == c, n).on_hover_text(about).clicked() {
-                                clean = c;
+                    let percent = |ui: &mut Ui, name: &str, a: &AtomicF32| {
+                        let mut v = a.get() * 100.0;
+                        ui.label(egui::RichText::new(name).color(th().dim));
+                        ui.add(egui::DragValue::new(&mut v).range(0.0..=100.0).speed(0.5).suffix("%").max_decimals(0));
+                        a.set(v / 100.0);
+                    };
+                    section(ui, "Noise removal");
+                    ui.horizontal(|ui| {
+                        percent(ui, "Amount", &p.denoise);
+                        let name = match &clean {
+                            Cleaner::File(p) => std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                            c => Cleaner::ALL.iter().find(|a| a.0 == *c).map(|a| a.1.to_string()).unwrap_or_default(),
+                        };
+                        egui::ComboBox::from_id_salt("model").width(190.0).height(360.0).selected_text(name).show_ui(ui, |ui| {
+                            for (c, n, about) in Cleaner::ALL {
+                                if ui.selectable_label(clean == c, n).on_hover_text(about).clicked() {
+                                    clean = c;
+                                }
                             }
-                        }
-                        if ui.selectable_label(matches!(clean, Cleaner::File(_)), "Your own model").on_hover_text("An RNNoise model file, .rnn or .rnnn").clicked() {
-                            if let Some(p) = shell::open_model() {
-                                clean = Cleaner::File(p.display().to_string());
+                            if ui.selectable_label(matches!(clean, Cleaner::File(_)), "Your own model").on_hover_text("An RNNoise model file, .rnn or .rnnn").clicked() {
+                                if let Some(p) = shell::open_model() {
+                                    clean = Cleaner::File(p.display().to_string());
+                                }
+                            }
+                        });
+                    });
+                    if let Some(a) = Cleaner::ALL.iter().find(|a| a.0 == clean) {
+                        ui.label(egui::RichText::new(a.2).color(th().dim).size(13.0));
+                    }
+                    section(ui, "Gate");
+                    ui.horizontal(|ui| {
+                        percent(ui, "Amount", &p.gate);
+                        small(ui, "Stay open", &mut f.gate_hold, 0.0, 1000.0, " ms");
+                        small(ui, "Close over", &mut f.gate_close, 5.0, 500.0, " ms");
+                    });
+                    section(ui, "Even out");
+                    ui.horizontal(|ui| {
+                        percent(ui, "Amount", &p.comp);
+                        small(ui, "Strength", &mut f.even_ratio, 1.0, 20.0, " to 1");
+                        small(ui, "React", &mut f.even_attack, 0.1, 100.0, " ms");
+                        small(ui, "Let go", &mut f.even_release, 10.0, 1000.0, " ms");
+                    });
+                    section(ui, "Center of the stereo");
+                    ui.horizontal(|ui| {
+                        for (k, n, tip) in [
+                            (0, "Keep", "No change"),
+                            (1, "Cut", "Removes whatever is dead center, usually the singer or announcer"),
+                            (2, "Karaoke", "Cuts the center but keeps the bass and drums"),
+                        ] {
+                            if toggle(ui, vec2(92.0, 26.0), n, p.center.load(Relaxed) == k, th().accent).on_hover_text(tip).clicked() {
+                                p.center.store(k, Relaxed);
                             }
                         }
                     });
-                });
-                if let Some(a) = Cleaner::ALL.iter().find(|a| a.0 == clean) {
-                    ui.label(egui::RichText::new(a.2).color(th().dim).size(13.0));
-                }
-                section(ui, "EQ");
-                eq_graph(ui, &mut bands, sh.rate.load(Relaxed) as f32);
-                ui.add_space(4.0);
-                band_rows(ui, &mut bands);
-                section(ui, "Gate");
-                ui.horizontal(|ui| {
-                    percent(ui, "Amount", &p.gate);
-                    small(ui, "Stay open", &mut f.gate_hold, 0.0, 1000.0, " ms");
-                    small(ui, "Close over", &mut f.gate_close, 5.0, 500.0, " ms");
-                });
-                section(ui, "Even out");
-                ui.horizontal(|ui| {
-                    percent(ui, "Amount", &p.comp);
-                    small(ui, "Strength", &mut f.even_ratio, 1.0, 20.0, " to 1");
-                    small(ui, "React", &mut f.even_attack, 0.1, 100.0, " ms");
-                    small(ui, "Let go", &mut f.even_release, 10.0, 1000.0, " ms");
-                });
-                section(ui, "Center of the stereo");
-                ui.horizontal(|ui| {
-                    for (k, n, tip) in [
-                        (0, "Keep", "No change"),
-                        (1, "Cut", "Removes whatever is dead center, usually the singer or announcer"),
-                        (2, "Karaoke", "Cuts the center but keeps the bass and drums"),
-                    ] {
-                        if toggle(ui, vec2(92.0, 26.0), n, p.center.load(Relaxed) == k, th().accent).on_hover_text(tip).clicked() {
-                            p.center.store(k, Relaxed);
+                    section(ui, "Level to each output");
+                    ui.horizontal_wrapped(|ui| {
+                        for o in self.outputs() {
+                            let mut v = p.send_db[o].get();
+                            ui.label(egui::RichText::new(&self.config.outs[o].name).color(th().dim));
+                            ui.add_enabled(p.goes_to(o), egui::DragValue::new(&mut v).range(-60.0..=12.0).speed(0.1).suffix(" dB").max_decimals(1));
+                            p.send_db[o].set(v);
                         }
+                    });
+                    section(ui, "Reverb and echo");
+                    ui.horizontal(|ui| {
+                        percent(ui, "Reverb", &p.reverb);
+                        small(ui, "Size", &mut f.reverb_size, 0.0, 1.0, "");
+                        small(ui, "Brightness", &mut f.reverb_tone, 0.0, 1.0, "");
+                    });
+                    ui.horizontal(|ui| {
+                        percent(ui, "Echo", &p.echo);
+                        small(ui, "Gap", &mut f.echo_ms, 20.0, 1000.0, " ms");
+                        small(ui, "Repeats", &mut f.echo_repeat, 0.0, 0.9, "");
+                    });
+                    ui.add_space(8.0);
+                    if ui.button("Reset fine-tuning").clicked() {
+                        (f, clean) = (Fine::default(), Cleaner::default());
                     }
                 });
-                section(ui, "Level to each output");
-                ui.horizontal_wrapped(|ui| {
-                    for o in self.outputs() {
-                        let mut v = p.send_db[o].get();
-                        ui.label(egui::RichText::new(&self.config.outs[o].name).color(th().dim));
-                        ui.add_enabled(p.goes_to(o), egui::DragValue::new(&mut v).range(-60.0..=12.0).speed(0.1).suffix(" dB").max_decimals(1));
-                        p.send_db[o].set(v);
-                    }
-                });
-                section(ui, "Reverb and echo");
-                ui.horizontal(|ui| {
-                    percent(ui, "Reverb", &p.reverb);
-                    small(ui, "Size", &mut f.reverb_size, 0.0, 1.0, "");
-                    small(ui, "Brightness", &mut f.reverb_tone, 0.0, 1.0, "");
-                });
-                ui.horizontal(|ui| {
-                    percent(ui, "Echo", &p.echo);
-                    small(ui, "Gap", &mut f.echo_ms, 20.0, 1000.0, " ms");
-                    small(ui, "Repeats", &mut f.echo_repeat, 0.0, 0.9, "");
-                });
-                ui.add_space(8.0);
-                if ui.button("Reset fine-tuning").clicked() {
-                    (bands, f, clean) = (flat_eq(), Fine::default(), Cleaner::default());
-                }
             });
-        if (bands, f) != before {
-            *p.eq.lock().unwrap() = bands;
+        });
+        if f != before {
             *p.fine.lock().unwrap() = f;
             p.fine_gen.fetch_add(1, Relaxed);
         }
@@ -775,131 +776,5 @@ impl Window {
         if !open {
             self.tune = None;
         }
-    }
-
-    /// EQ and delay for one output, in a small window over the mixer.
-    pub fn sound_window(&mut self, ctx: &egui::Context) {
-        let Some(o) = self.sound else { return };
-        let sh = self.engine.shared.clone();
-        let p = &sh.outs[o];
-        let mut open = true;
-        let mut bands = *p.eq.lock().unwrap();
-        let before = bands;
-        egui::Window::new(format!("{} sound", self.config.outs[o].name))
-            .id(egui::Id::unique("sound"))
-            .open(&mut open)
-            .resizable(false)
-            .collapsible(false)
-            .default_width(560.0)
-            .show(ctx, |ui| {
-                eq_graph(ui, &mut bands, sh.rate.load(Relaxed) as f32);
-                ui.add_space(4.0);
-                band_rows(ui, &mut bands);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label("Delay");
-                    let mut d = p.delay_ms.get();
-                    ui.add(egui::DragValue::new(&mut d).range(0.0..=500.0).speed(0.5).suffix(" ms").max_decimals(1))
-                        .on_hover_text("Holds this output back to line it up with a slower one, such as Bluetooth");
-                    p.delay_ms.set(d);
-                    ui.add_space(12.0);
-                    for (n, a) in [("Reverb", &p.reverb), ("Echo", &p.echo)] {
-                        let mut v = a.get() * 100.0;
-                        ui.label(n);
-                        ui.add(egui::DragValue::new(&mut v).range(0.0..=100.0).speed(0.5).suffix("%").max_decimals(0));
-                        a.set(v / 100.0);
-                    }
-                    ui.add_space(12.0);
-                    if ui.button("Reset EQ").clicked() {
-                        bands = flat_eq();
-                    }
-                });
-            });
-        if bands != before {
-            *p.eq.lock().unwrap() = bands;
-            p.eq_gen.fetch_add(1, Relaxed);
-        }
-        if !open {
-            self.sound = None;
-        }
-    }
-}
-
-fn band_rows(ui: &mut Ui, bands: &mut [Band; BANDS]) {
-    for (k, b) in bands.iter_mut().enumerate() {
-        ui.push_id(k, |ui| {
-            ui.horizontal(|ui| {
-                if toggle(ui, vec2(30.0, 24.0), &(k + 1).to_string(), b.on, th().accent).on_hover_text("Turn this band on or off").clicked() {
-                    b.on = !b.on;
-                }
-                let name = Shape::ALL.iter().find(|s| s.0 == b.shape).unwrap().1;
-                egui::ComboBox::from_id_salt("shape").width(96.0).selected_text(name).show_ui(ui, |ui| {
-                    for (s, n) in Shape::ALL {
-                        ui.selectable_value(&mut b.shape, s, n);
-                    }
-                });
-                let speed = b.freq * 0.01;
-                ui.add(egui::DragValue::new(&mut b.freq).range(20.0..=20000.0).speed(speed).suffix(" Hz").max_decimals(0));
-                ui.add_enabled(!b.shape.cuts(), egui::DragValue::new(&mut b.gain).range(-24.0..=24.0).speed(0.1).suffix(" dB").max_decimals(1));
-                ui.add(egui::DragValue::new(&mut b.q).range(0.2..=10.0).speed(0.02).prefix("Width ").max_decimals(2)).on_hover_text("Higher is narrower");
-            });
-        });
-    }
-}
-
-/// The curve, with a numbered point to drag for each band.
-fn eq_graph(ui: &mut Ui, bands: &mut [Band; BANDS], rate: f32) {
-    let (r, _) = ui.allocate_exact_size(vec2(560.0, 190.0), Sense::hover());
-    let t = th();
-    let x_of = |f: f32| r.left() + (f / 20.0).ln() / 1000f32.ln() * r.width();
-    let f_of = |x: f32| 20.0 * 1000f32.powf(((x - r.left()) / r.width()).clamp(0.0, 1.0));
-    let y_of = |db: f32| r.center().y - db / 26.0 * r.height() / 2.0;
-    let g = ui.painter().with_clip_rect(r);
-    g.rect_filled(r, crate::theme::ROUND, t.well);
-    for (f, n) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")] {
-        g.vline(x_of(f), r.y_range(), Stroke::new(1.0, t.unlit));
-        g.text(pos2(x_of(f) + 3.0, r.bottom() - 8.0), Align2::LEFT_CENTER, n, plain(11.0), t.dim);
-    }
-    for db in [-12.0, 0.0, 12.0] {
-        g.hline(r.x_range(), y_of(db), Stroke::new(1.0, if db == 0.0 { t.edge } else { t.unlit }));
-        g.text(pos2(r.left() + 3.0, y_of(db) - 7.0), Align2::LEFT_CENTER, format!("{db:+.0}"), plain(11.0), t.dim);
-    }
-    let on: Vec<Biquad> = bands
-        .iter()
-        .filter(|b| b.on)
-        .map(|b| {
-            let mut q = Biquad::default();
-            q.set(b.shape, rate, b.freq, b.q, b.gain);
-            q
-        })
-        .collect();
-    let curve = (0..=280)
-        .map(|i| {
-            let x = r.left() + i as f32 * 2.0;
-            pos2(x, y_of(on.iter().map(|q| q.response(rate, f_of(x).min(rate * 0.49))).sum::<f32>().clamp(-40.0, 40.0)))
-        })
-        .collect();
-    g.add(Draw::line(curve, Stroke::new(2.0, t.accent)));
-    for (k, b) in bands.iter_mut().enumerate() {
-        let c = pos2(x_of(b.freq), y_of(if b.shape.cuts() { 0.0 } else { b.gain }));
-        let resp = ui.interact(Rect::from_center_size(c, vec2(22.0, 22.0)), ui.scope_id().with(("dot", k)), Sense::click_and_drag());
-        if resp.dragged() {
-            if let Some(m) = resp.interact_pointer_pos() {
-                b.freq = f_of(m.x);
-                b.gain = ((r.center().y - m.y) / (r.height() / 2.0) * 26.0).clamp(-24.0, 24.0);
-                b.on = true;
-            }
-        }
-        if resp.hovered() {
-            let s = ui.input(|i| i.smooth_scroll_delta.y);
-            b.q = (b.q * (1.0 + s / 300.0)).clamp(0.2, 10.0);
-        }
-        if resp.double_clicked() {
-            b.gain = 0.0;
-        }
-        let fill = if b.on { t.accent } else { t.panel };
-        g.circle(c, 9.0, fill, Stroke::new(1.0, if resp.hovered() || resp.dragged() { t.text } else { t.edge }));
-        g.text(c, Align2::CENTER_CENTER, k + 1, bold(12.0), if b.on { ink_on(fill) } else { t.dim });
-        resp.on_hover_cursor(egui::CursorIcon::Grab);
     }
 }

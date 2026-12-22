@@ -1,4 +1,5 @@
 //! Two more looks for the same mixer: a rack-style console, and compact rows.
+use crate::config::Part;
 use crate::engine::*;
 use crate::theme::{ink_on, th};
 use crate::ui::*;
@@ -121,6 +122,43 @@ fn fader(ui: &mut Ui, size: egui::Vec2, gain: &AtomicF32) {
 
 fn leds(ui: &mut Ui, size: egui::Vec2, m: &Meter, muted: bool) {
     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    leds_in(ui, r, m, muted);
+}
+
+/// The level bar with its slider on top, all one piece.
+fn led_fader(ui: &mut Ui, size: egui::Vec2, gain: &AtomicF32, m: &Meter, muted: bool) {
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    leds_in(ui, r, m, muted);
+    let mut db = gain.get();
+    if resp.dragged() {
+        let fine = if ui.input(|i| i.modifiers.shift) { 0.2 } else { 1.0 };
+        db = unheight(height(db) - resp.drag_delta().y / (r.height() - 28.0) * fine);
+    }
+    if resp.hovered() {
+        db += ui.input(|i| i.smooth_scroll_delta.y) / 40.0;
+    }
+    if resp.double_clicked() {
+        db = 0.0;
+    }
+    db = db.clamp(-60.0, 12.0);
+    gain.set(db);
+    let hot = resp.hovered() || resp.dragged();
+    let cap = Rect::from_center_size(pos2(r.center().x, y_of(r, db)), vec2(r.width() + 4.0, 22.0));
+    let g = ui.painter();
+    g.rect(cap, crate::theme::ROUND, th().cap, Stroke::new(1.5, if hot { th().accent } else { th().well }), egui::StrokeKind::Outside);
+    let t = if db <= -59.9 {
+        "off".into()
+    } else if db.abs() < 0.05 {
+        "0 dB".into()
+    } else {
+        format!("{db:+.1} dB")
+    };
+    g.text(cap.center(), Align2::CENTER_CENTER, t, bold(13.0), ink_on(th().cap));
+    resp.widget_info(|| egui::WidgetInfo::slider(true, db as f64, "Volume in dB"));
+    resp.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+}
+
+fn leds_in(ui: &Ui, r: Rect, m: &Meter, muted: bool) {
     let g = ui.painter();
     g.rect_filled(r, crate::theme::ROUND, th().well);
     let n = ((r.height() - 28.0) / 6.0) as usize;
@@ -151,11 +189,58 @@ fn leds(ui: &mut Ui, size: egui::Vec2, m: &Meter, muted: bool) {
 }
 
 impl Window {
-    pub fn console_strip(&mut self, ui: &mut Ui, i: usize, devices: &Devices, apps: &[App]) {
+    /// Narrow channel: the slider sits right on the level bar.
+    pub fn slim(&mut self, ui: &mut Ui, c: usize, devices: &Devices) {
+        let sh = self.engine.shared.clone();
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let (gain, mute, meter) = if c < STRIPS {
+            // The name gets the full width here, with the icon on the line below.
+            let apps = self.apps.clone();
+            self.source_menu(ui, c, devices, &apps);
+            let src = sh.in_slots[c].get();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                self.paint_source(ui, &src, r);
+                ui.vertical(|ui| {
+                    if !matches!(src, Source::File(_)) {
+                        ui.add_space(2.0);
+                        self.source_note(ui, c, self.tuned(c));
+                    }
+                });
+            });
+            if matches!(src, Source::File(_)) {
+                self.source_note(ui, c, false);
+            }
+            (&sh.strips[c].gain_db, &sh.strips[c].mute, self.strip_meter[c])
+        } else {
+            let o = c - STRIPS;
+            name_box(ui, &mut self.config.outs[o].name);
+            self.output_menu(ui, o, devices);
+            (&sh.outs[o].gain_db, &sh.outs[o].mute, self.out_meter[o])
+        };
+        let outs = if c < STRIPS { self.outputs() } else { vec![] };
+        let two = outs.len() > 3;
+        let rows = if two { outs.len().div_ceil(2) } else { outs.len() } as f32 + 1.0;
+        let h = (ui.available_height() - rows * 28.0).max(80.0);
+        led_fader(ui, vec2(ui.available_width(), h), gain, &meter, mute.load(Relaxed));
+        let w = if two { (ui.available_width() - 4.0) / 2.0 } else { ui.available_width() };
+        for row in outs.chunks(if two { 2 } else { 1 }) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for &o in row {
+                    self.route(ui, c, o, vec2(w, 24.0), key);
+                }
+            });
+        }
+        self.eq_mute(ui, c, 24.0, toggle);
+    }
+
+    pub fn console_strip(&mut self, ui: &mut Ui, i: usize) {
         let sh = self.engine.shared.clone();
         let p = &sh.strips[i];
-        self.source_menu(ui, i, devices, apps);
-        let (tuned, adv, outs) = (self.tuned(i), self.config.advanced, self.outputs());
+        self.source_head(ui, i);
+        let (tuned, adv, outs) = (self.tuned(i), self.adv, self.outputs());
         self.source_note(ui, i, tuned);
         if adv {
             let w = ui.available_width() / 3.0;
@@ -185,7 +270,7 @@ impl Window {
             leds(ui, vec2(22.0, h), &self.strip_meter[i], p.mute.load(Relaxed));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-                let foot = if adv { 3.0 } else { 1.0 };
+                let foot = if adv { 4.0 } else { 2.0 };
                 let rows = outs.len() as f32 + foot;
                 let b = vec2(side, ((h - rows * 4.0) / rows).clamp(20.0, 30.0));
                 for o in outs {
@@ -195,6 +280,9 @@ impl Window {
                 if adv {
                     flip(ui, b, "Mono", &p.mono, th().accent);
                     flip(ui, b, "Solo", &p.solo, th().accent);
+                }
+                if key(ui, b, "EQ", self.has_eq(i), th().accent).on_hover_text("Shape the sound").clicked() {
+                    self.open_eq(i);
                 }
                 flip(ui, b, "Mute", &p.mute, th().hot);
             });
@@ -208,8 +296,8 @@ impl Window {
         self.output_menu(ui, o, devices);
         self.note(ui, &sh.out_slots[o].status(), false);
         ui.add_space(4.0);
-        let adv = self.config.advanced;
-        let h = ui.available_height() - if adv { 106.0 } else { 36.0 };
+        let adv = self.adv;
+        let h = ui.available_height() - if adv { 71.0 } else { 36.0 };
         ui.horizontal_top(|ui| {
             let left = ui.available_width() - 46.0 - 34.0 - 10.0;
             ui.add_space((left / 2.0).max(0.0));
@@ -219,48 +307,70 @@ impl Window {
         if adv {
             self.output_extras(ui, o, 30.0, key);
         }
-        flip(ui, vec2(ui.available_width(), 30.0), "Mute", &p.mute, th().hot);
+        self.eq_mute(ui, STRIPS + o, 30.0, key);
     }
 
-    pub fn compact(&mut self, ui: &mut Ui, devices: &Devices, apps: &[App]) {
+    pub fn compact(&mut self, ui: &mut Ui, parts: &[Part]) {
         let sh = self.engine.shared.clone();
-        let (ins, outs) = (self.sources(), self.outputs());
-        for i in ins {
-            let p = &sh.strips[i];
-            ui.horizontal(|ui| {
-                ui.allocate_ui(vec2(150.0, 28.0), |ui| self.source_menu(ui, i, devices, apps));
-                let rest = outs.len() as f32 * 62.0 + 58.0;
-                level_row(ui, ui.available_width() - rest, &p.gain_db, &self.strip_meter[i], p.mute.load(Relaxed));
-                for &o in &outs {
-                    self.route(ui, i, o, vec2(56.0, 26.0), toggle);
-                }
-                if toggle(ui, vec2(52.0, 26.0), "Mute", p.mute.load(Relaxed), th().hot).clicked() {
-                    p.mute.fetch_xor(true, Relaxed);
-                }
-            });
+        let devices = sh.devices.lock().unwrap().clone();
+        let outs = self.outputs();
+        for (part, ins) in [(Part::Inputs, self.group(false)), (Part::Audio, self.group(true))] {
+            if !parts.contains(&part) {
+                continue;
+            }
+            if row_head(ui, part.name(), self.sources().len() < STRIPS) {
+                self.add_source(part == Part::Audio);
+            }
+            for i in ins {
+                let p = &sh.strips[i];
+                ui.horizontal(|ui| {
+                    ui.allocate_ui(vec2(160.0, 28.0), |ui| self.source_head(ui, i));
+                    let rest = outs.len() as f32 * 62.0 + 58.0 + 46.0;
+                    level_row(ui, ui.available_width() - rest, &p.gain_db, &self.strip_meter[i], p.mute.load(Relaxed));
+                    for &o in &outs {
+                        self.route(ui, i, o, vec2(56.0, 26.0), toggle);
+                    }
+                    if toggle(ui, vec2(40.0, 26.0), "EQ", self.has_eq(i), th().accent).clicked() {
+                        self.open_eq(i);
+                    }
+                    if toggle(ui, vec2(52.0, 26.0), "Mute", p.mute.load(Relaxed), th().hot).clicked() {
+                        p.mute.fetch_xor(true, Relaxed);
+                    }
+                });
+            }
         }
-        ui.add_space(12.0);
+        if !parts.contains(&Part::Outputs) {
+            return;
+        }
+        if row_head(ui, "Outputs", self.outputs().len() < OUTS) {
+            self.add_output();
+        }
         for o in outs {
             let p = &sh.outs[o];
             ui.horizontal(|ui| {
                 ui.allocate_ui(vec2(74.0, 26.0), |ui| name_box(ui, &mut self.config.outs[o].name));
-                ui.allocate_ui(vec2(170.0, 28.0), |ui| self.output_menu(ui, o, devices));
-                level_row(ui, ui.available_width() - 58.0, &p.gain_db, &self.out_meter[o], p.mute.load(Relaxed));
+                ui.allocate_ui(vec2(170.0, 28.0), |ui| self.output_menu(ui, o, &devices));
+                level_row(ui, ui.available_width() - 58.0 - 46.0, &p.gain_db, &self.out_meter[o], p.mute.load(Relaxed));
+                if toggle(ui, vec2(40.0, 26.0), "EQ", self.has_eq(STRIPS + o), th().accent).clicked() {
+                    self.open_eq(STRIPS + o);
+                }
                 if toggle(ui, vec2(52.0, 26.0), "Mute", p.mute.load(Relaxed), th().hot).clicked() {
                     p.mute.fetch_xor(true, Relaxed);
                 }
             });
         }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if self.sources().len() < STRIPS && toggle(ui, vec2(92.0, 26.0), "Add source", false, th().text).clicked() {
-                self.add_source();
-            }
-            if self.outputs().len() < OUTS && toggle(ui, vec2(92.0, 26.0), "Add output", false, th().text).clicked() {
-                self.add_output();
-            }
-        });
     }
+}
+
+/// Name of a group of rows, with a button to add one. True when it's pressed.
+fn row_head(ui: &mut Ui, name: &str, more: bool) -> bool {
+    let mut add = false;
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 40.0, 24.0), Sense::hover());
+        crate::panes::group_head(ui, r, name);
+        add = more && toggle(ui, vec2(32.0, 22.0), "+", false, th().accent).on_hover_text(format!("Add to {}", name.to_lowercase())).clicked();
+    });
+    add
 }
 
 /// Sideways fader with the level drawn inside it.

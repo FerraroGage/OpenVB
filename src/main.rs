@@ -6,10 +6,15 @@ mod config;
 mod console;
 mod dsp;
 mod engine;
+mod eq;
 mod extra;
 mod frame;
 mod fx;
+mod icons;
 mod link;
+mod media;
+mod panes;
+mod playing;
 mod resample;
 mod settings;
 mod setup;
@@ -31,7 +36,8 @@ fn main() -> eframe::Result {
     if shell::show() {
         return Ok(());
     }
-    let (size, min) = ui::window_size(&config::Config::load(), false);
+    let config = config::Config::load();
+    let (size, min) = ui::window_size(&config, false, &panes::docked(&config));
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap())
@@ -40,6 +46,8 @@ fn main() -> eframe::Result {
             .with_decorations(false)
             .with_inner_size(size)
             .with_min_inner_size(min),
+        // Several windows would each wait their turn for the screen. The app paces itself instead.
+        glow_options: eframe::egui_glow::GlowConfiguration { vsync: false, ..Default::default() },
         ..Default::default()
     };
     eframe::run_native("OpenVB", options, Box::new(|cc| Ok(Box::new(ui::Window::new(cc)))))

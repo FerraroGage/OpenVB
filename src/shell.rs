@@ -118,6 +118,13 @@ mod os {
         Some(icon)
     }
 
+    /// Is this spot on a monitor that's plugged in right now?
+    pub fn on_screen(at: [f32; 2]) -> bool {
+        use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
+        let p = windows::Win32::Foundation::POINT { x: at[0] as i32 + 80, y: at[1] as i32 + 24 };
+        unsafe { !MonitorFromPoint(p, MONITOR_DEFAULTTONULL).is_invalid() }
+    }
+
     pub fn starts_with_windows() -> bool {
         unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, NAME, RRF_RT_REG_SZ, None, None, None).is_ok() }
     }
@@ -170,6 +177,9 @@ mod os {
     pub fn ask_to_quit() {}
     pub fn tray(_: &eframe::egui::Context) -> Option<()> {
         None
+    }
+    pub fn on_screen(_: [f32; 2]) -> bool {
+        true
     }
     pub fn starts_with_windows() -> bool {
         false

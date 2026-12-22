@@ -15,13 +15,19 @@ Windows may warn that the publisher is unknown, because the file isn't signed. S
 
 ## Using it
 
-- **+** on the left adds a source. **+** on the right adds an output. Click an output's name to rename it.
+- **Inputs** are mics. **Audio** is PC sound, programs and sound files. **Outputs** are where it all goes. **+** adds
+  to a group. Click an output's name to rename it.
+- Sources show the program's own icon, and PC sound shows icons of whatever is making noise right now.
 - The buttons on each source choose which outputs hear it.
 - Drag faders and knobs, or scroll over them. Shift is finer. Double-click resets.
 - **Programs** at the bottom sets the Windows volume of each program.
+- **EQ** on any channel opens the equalizer: named sliders, ready-made curves, a live picture of the sound, and a
+  button to hold for hearing it without. Save your own curves.
+- **Now playing** shows songs and videos from Spotify, browsers and other players. Pause, skip, jump around, and set
+  the volume or EQ from there.
 - **Advanced** shows tone knobs, noise removal, gate, compressor ("Even"), limiter, reverb, echo, pan,
-  solo and mono on each source, and mono, EQ, delay, reverb, echo and recording on each output.
-- A source's menu has **Fine-tune**: a six-band EQ, eight kinds of noise removal (or your own RNNoise
+  solo and mono on each source, and mono and recording on each output.
+- A source's menu has **Fine-tune**: eight kinds of noise removal (or your own RNNoise
   model), center cut and karaoke, a level for each output, and timing for the effects. You can also
   record just that source.
 - Sound files get play, pause, repeat and a bar to jump around. Saved presets show up in the top bar.
@@ -31,9 +37,19 @@ A red line through an output button means that route would feed back, so it is o
 
 ![The advanced view](docs/advanced.png)
 
+## Windows of their own
+
+**Windows**, at the top, gives any part its own window: Inputs, Audio, Outputs, Programs, Now playing, EQ and the wire
+map. Each one has a **Customize** menu for what it shows, its layout, and keeping it on top. They reopen where you
+left them. Closing one puts its part back in the main window.
+
+![Now playing](docs/playing.png)
+
+![The equalizer](docs/eq.png)
+
 ## Settings
 
-- **Looks**: three layouts, four light themes, five dark ones and an accent color. It follows Windows' light
+- **Looks**: four layouts (Console, Channels, Semi-compact, Compact), four light themes, five dark ones and an accent color. It follows Windows' light
   or dark mode unless you pick one. Save your own.
 - **Presets**: save and load the whole mixer, or give one source a ready-made sound.
 - **Windows**: make OpenVB the PC's speakers and mic, start with Windows, hide by the clock.

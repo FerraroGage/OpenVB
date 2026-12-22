@@ -1,17 +1,22 @@
 //! Windows audio (WASAPI) streams, plus the watcher that tracks devices and programs.
 use crate::engine::*;
+use crate::media::Art;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wasapi::{AudioClient, DeviceEnumerator, Direction, Handle, SampleType, StreamMode, TimingMode, WaveFormat};
 use windows::core::{w, IUnknown, Interface, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, ISimpleAudioVolume};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-use windows::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
+use windows::Win32::System::Threading::{AvSetMmThreadCharacteristicsW, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::Shell::SHDefExtractIconW;
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
 type Res<T> = Result<T, String>;
 
@@ -295,6 +300,81 @@ fn sessions(ps: &[Proc]) -> Vec<Session> {
     v
 }
 
+/// Read the icon of every program with sound that hasn't been seen before.
+fn find_icons(sh: &Shared, ps: &[Proc], live: &[Session]) {
+    let mut want: Vec<String> = live.iter().map(|s| s.exe.to_lowercase()).collect();
+    want.extend(sh.in_slots.iter().filter_map(|s| if let Source::App(e) = s.get() { Some(e.to_lowercase()) } else { None }));
+    want.sort();
+    want.dedup();
+    want.retain(|e| !sh.icons.lock().unwrap().contains_key(e));
+    for e in want {
+        // Not running yet: look again next time.
+        let Some(p) = ps.iter().find(|p| p.exe.to_lowercase() == e) else { continue };
+        let art = icon(p.pid).map(Arc::new);
+        sh.icons.lock().unwrap().insert(e, art);
+    }
+}
+
+fn icon(pid: u32) -> Option<Art> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut path = [0u16; 1024];
+        let mut n = path.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return None;
+        }
+        icon_of(PCWSTR(path.as_ptr()))
+    }
+}
+
+unsafe fn icon_of(path: PCWSTR) -> Option<Art> {
+    let mut icon = HICON::default();
+    if SHDefExtractIconW(path, 0, 0, Some(&mut icon), None, 64).is_err() || icon.is_invalid() {
+        return None;
+    }
+    let mut info = ICONINFO::default();
+    let got = GetIconInfo(icon, &mut info).is_ok();
+    let mut art = None;
+    if got {
+        let dc = CreateCompatibleDC(None);
+        let mut bm = BITMAP::default();
+        let size = GetObjectW(info.hbmColor.into(), size_of::<BITMAP>() as i32, Some((&mut bm as *mut BITMAP).cast()));
+        let (w, h) = (bm.bmWidth, bm.bmHeight);
+        if size > 0 && (1..=256).contains(&w) && (1..=256).contains(&h) {
+            let mut head = BITMAPINFO::default();
+            // A negative height asks for the top row first.
+            head.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            };
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            if GetDIBits(dc, info.hbmColor, 0, h as u32, Some(px.as_mut_ptr().cast()), &mut head, DIB_RGB_COLORS) > 0 {
+                // Very old icons carry no transparency of their own.
+                let solid = px.chunks_exact(4).all(|p| p[3] == 0);
+                for p in px.chunks_exact_mut(4) {
+                    p.swap(0, 2);
+                    if solid {
+                        p[3] = 255;
+                    }
+                }
+                art = Some(Art { size: [w as usize, h as usize], rgba: px });
+            }
+        }
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(info.hbmColor.into());
+        let _ = DeleteObject(info.hbmMask.into());
+    }
+    let _ = DestroyIcon(icon);
+    art
+}
+
 fn list(e: &DeviceEnumerator, dir: Direction) -> (Vec<Device>, Device) {
     let info = |d: &wasapi::Device| Some(Device { id: d.get_id().ok()?, name: d.get_friendlyname().ok()? });
     let all =
@@ -339,6 +419,7 @@ pub fn watch(sh: &Shared, tick: &mut dyn FnMut()) {
             }
             if visible {
                 live = sessions(&ps);
+                find_icons(sh, &ps, &live);
             }
         }
         for c in std::mem::take(&mut *sh.cmds.lock().unwrap()) {

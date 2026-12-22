@@ -35,6 +35,26 @@ pub struct Strip {
     /// Level to each output, in dB.
     pub sends: Vec<f32>,
     pub shown: bool,
+    /// Sits with music and programs instead of mics, for sources that could be either.
+    pub audio: bool,
+}
+
+impl Strip {
+    /// Does it belong under Audio rather than Inputs?
+    pub fn is_audio(&self) -> bool {
+        match self.source {
+            Source::DefaultMic | Source::Mic { .. } => false,
+            Source::None | Source::Net { .. } => self.audio,
+            _ => true,
+        }
+    }
+}
+
+/// An EQ curve the user saved.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct EqPreset {
+    pub name: String,
+    pub bands: Vec<Band>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
@@ -57,7 +77,63 @@ pub enum Look {
     #[default]
     Console,
     Channels,
+    Slim,
     Compact,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Part {
+    Inputs,
+    Audio,
+    Outputs,
+    Programs,
+    Playing,
+    Eq,
+    Wiring,
+}
+
+impl Part {
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Inputs => "Inputs",
+            Part::Audio => "Audio",
+            Part::Outputs => "Outputs",
+            Part::Programs => "Programs",
+            Part::Playing => "Now playing",
+            Part::Eq => "EQ",
+            Part::Wiring => "Wire map",
+        }
+    }
+}
+
+/// A window of its own holding some parts of the app.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct Pane {
+    pub id: u32,
+    pub parts: Vec<Part>,
+    pub look: Look,
+    pub advanced: bool,
+    /// Stays above other windows.
+    pub top: bool,
+    pub at: Option<[f32; 2]>,
+    pub size: [f32; 2],
+}
+
+impl Look {
+    pub const ALL: [Look; 4] = [Look::Console, Look::Channels, Look::Slim, Look::Compact];
+    pub fn name(self) -> &'static str {
+        match self {
+            Look::Console => "Console",
+            Look::Channels => "Channels",
+            Look::Slim => "Semi-compact",
+            Look::Compact => "Compact",
+        }
+    }
+    /// Layouts with only the basics on show.
+    pub fn small(self) -> bool {
+        matches!(self, Look::Slim | Look::Compact)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -70,6 +146,8 @@ pub struct Config {
     pub accent: [u8; 3],
     /// Looks the user saved.
     pub looks: Vec<LookProfile>,
+    pub eqs: Vec<EqPreset>,
+    pub panes: Vec<Pane>,
     pub advanced: bool,
     pub strips: Vec<Strip>,
     pub outs: Vec<Out>,
@@ -102,6 +180,8 @@ impl Default for Config {
             light: Theme::Daylight,
             accent: theme::BLUE,
             looks: vec![],
+            eqs: vec![],
+            panes: vec![],
             advanced: false,
             strips,
             outs,
@@ -137,6 +217,7 @@ pub fn built_in_looks() -> Vec<LookProfile> {
         ("Morning", Look::Console, Theme::Daylight, a[0]),
         ("Garden", Look::Channels, Theme::Sage, a[2]),
         ("Blackout", Look::Channels, Theme::Coal, a[4]),
+        ("Sidecar", Look::Slim, Theme::Slate, a[1]),
         ("Corner", Look::Compact, Theme::Graphite, a[6]),
     ]
     .map(|(n, look, theme, accent)| LookProfile { name: n.into(), look, theme, accent })
@@ -168,7 +249,7 @@ pub fn presets() -> Vec<String> {
     v
 }
 
-fn fill_eq(saved: &[Band]) -> [Band; BANDS] {
+pub fn fill_eq(saved: &[Band]) -> [Band; BANDS] {
     let mut eq = flat_eq();
     eq.iter_mut().zip(saved).for_each(|(b, s)| *b = *s);
     eq
@@ -189,7 +270,18 @@ impl Config {
             c.accent = theme::BLUE;
         }
         c.tidy();
+        c.drop_twins();
         c
+    }
+
+    /// Setup in 0.4 could add the same mic twice, which doubled its volume.
+    fn drop_twins(&mut self) {
+        for i in 1..self.strips.len() {
+            let s = &self.strips[i];
+            if matches!(s.source, Source::Mic { .. } | Source::DefaultMic) && self.strips[..i].contains(s) {
+                self.strips[i] = Strip::default();
+            }
+        }
     }
 
     fn tidy(&mut self) {
@@ -201,6 +293,7 @@ impl Config {
             }
         }
         self.outs[0].shown = true;
+        self.panes.retain(|p| !p.parts.is_empty() && p.size.iter().all(|v| (100.0..10000.0).contains(v)));
     }
 
     /// The theme to show, given whether Windows itself is set to light.
@@ -219,7 +312,7 @@ impl Config {
         c.tidy();
         (c.look, c.mode, c.dark, c.light, c.accent, c.looks) = (self.look, self.mode, self.dark, self.light, self.accent, self.looks.clone());
         (c.advanced, c.tray, c.link, c.latency) = (self.advanced, self.tray, self.link.clone(), self.latency);
-        (c.greeted, c.map) = (true, self.map.clone());
+        (c.greeted, c.map, c.eqs, c.panes) = (true, self.map.clone(), self.eqs.clone(), self.panes.clone());
         Some(c)
     }
 
@@ -312,6 +405,7 @@ impl Config {
                 sends: p.send_db.iter().map(|v| v.get()).collect(),
                 cleaner: p.cleaner.lock().unwrap().clone(),
                 shown: s.shown || sh.in_slots[i].get() != Source::None,
+                audio: s.audio,
             };
         }
         for (i, o) in self.outs.iter_mut().enumerate() {
@@ -325,5 +419,29 @@ impl Config {
             o.eq = sh.outs[i].eq.lock().unwrap().to_vec();
             o.mute = sh.outs[i].mute.load(Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doubled_mic_goes_and_different_ones_stay() {
+        let mut c = Config::default();
+        let mic = Strip { source: Source::Mic { id: "a".into(), name: "Headset".into() }, shown: true, wires: Some(9), ..Default::default() };
+        c.strips[0] = mic.clone();
+        c.strips[1] = Strip { source: Source::AllPc, shown: true, ..Default::default() };
+        c.strips[2] = mic.clone();
+        c.strips[3] = Strip { gain: -6.0, ..mic.clone() };
+        c.drop_twins();
+        assert!(c.strips[0] == mic && c.strips[1].shown && c.strips[2] == Strip::default() && c.strips[3].shown);
+    }
+
+    #[test]
+    fn sources_land_in_the_right_group() {
+        let s = |source, audio| Strip { source, audio, ..Default::default() }.is_audio();
+        assert!(!s(Source::DefaultMic, true) && s(Source::App("a.exe".into()), false) && s(Source::AllPc, false));
+        assert!(s(Source::None, true) && !s(Source::None, false));
     }
 }

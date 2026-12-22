@@ -90,9 +90,9 @@ impl Window {
             2 => self.pick_connection(&mut body, devices),
             _ => {
                 title(&mut body, "You're all set", "Three things worth knowing.");
-                tip(&mut body, 1, "Add more with the + buttons", "Sources go on the left: mics, single programs or sound files. Outputs go on the right.");
+                tip(&mut body, 1, "Add more with the + buttons", "Inputs are your mics. Audio is music, games and programs. Outputs go on the right.");
                 tip(&mut body, 2, "The buttons on each source choose who hears it", "Main is what you hear. Chat mic is what your friends hear.");
-                tip(&mut body, 3, "Advanced has the rest", "Noise removal, tone, effects, EQ and recording. Settings has presets, shortcuts and wiring.");
+                tip(&mut body, 3, "Advanced has the rest", "Noise removal, tone, effects and recording. Windows gives any part its own window.");
             }
         }
         let mut foot_ui = ui.new_child(egui::UiBuilder::new().id_salt("welcome foot").max_rect(foot));

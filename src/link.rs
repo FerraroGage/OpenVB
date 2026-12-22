@@ -99,6 +99,13 @@ pub fn connect(sh: &Shared, pc: bool, mic: bool, set_default: &dyn Fn(&str)) {
     let old = link.clone();
     link.real_out = real(&d.default_out, &old.real_out, &d.outs);
     link.real_mic = real(&d.default_mic, &old.real_mic, &d.mics);
+    if !old.mic {
+        // A mic already in the mixer is the one to use, even if Windows prefers another.
+        let here = |s: &Slot<Source>| d.mics.iter().find(|m| !is_virtual(&m.name) && s.get() == as_mic(m)).cloned();
+        if let Some(m) = sh.in_slots.iter().find_map(here) {
+            link.real_mic = m;
+        }
+    }
     (link.pc, link.mic) = (carrier.is_some(), pair.is_some());
     (link.pc_out, link.pc_src) = carrier.unwrap_or_default();
     (link.mic_out, link.mic_in) = pair.unwrap_or_default();
@@ -128,6 +135,8 @@ pub fn connect(sh: &Shared, pc: bool, mic: bool, set_default: &dyn Fn(&str)) {
     if link.pc {
         sh.out_slots[0].set(as_out(&link.real_out));
         take(link.pc_src.clone(), 1);
+        // Right away, so the old default isn't mistaken for a headset that was just plugged in.
+        set_default(&link.pc_out.id);
     } else if old.pc {
         sh.out_slots[0].set(Output::Default);
         set_default(&link.real_out.id);
@@ -135,10 +144,13 @@ pub fn connect(sh: &Shared, pc: bool, mic: bool, set_default: &dyn Fn(&str)) {
     if link.mic {
         let src = as_mic(&link.real_mic);
         if let Some(i) = find(&Source::DefaultMic).or_else(|| find(&as_mic(&old.real_mic)).filter(|_| old.mic)) {
-            sh.in_slots[i].set(src.clone());
+            if find(&src).is_none() {
+                sh.in_slots[i].set(src.clone());
+            }
         }
         take(src, 1 << CHAT);
         sh.out_slots[CHAT].set(as_out(&link.mic_out));
+        set_default(&link.mic_in.id);
     } else if old.mic {
         if let Some(i) = find(&as_mic(&old.real_mic)) {
             sh.in_slots[i].set(Source::DefaultMic);
@@ -283,6 +295,7 @@ mod tests {
             let asked = RefCell::new(vec![]);
             let set = |id: &str| asked.borrow_mut().push(id.to_string());
             connect(&sh, true, false, &set);
+            assert_eq!(asked.take(), vec![virt.to_string()]);
             assert!(sh.out_slots[0].get() == as_out(&spk) && sh.in_slots[0].get() == src);
             keep(&sh, &set);
             sh.devices.lock().unwrap().default_out = dev(virt);
@@ -303,6 +316,17 @@ mod tests {
             connect(&sh, false, false, &set);
             assert!(sh.out_slots[0].get() == Output::Default && sh.in_slots[0].get() == Source::None);
         }
+    }
+
+    #[test]
+    fn the_mic_you_picked_is_used_once() {
+        let sh = pc(&["Spk", SS, SMO], &["Mic (USB)", "Headset Microphone (Astro)", SMI]);
+        let picked = as_mic(&dev("Headset Microphone (Astro)"));
+        sh.in_slots[0].set(picked.clone());
+        connect(&sh, true, true, &|_| {});
+        let mics = sh.in_slots.iter().filter(|s| matches!(s.get(), Source::Mic { .. })).count();
+        assert!(mics == 1 && sh.in_slots[0].get() == picked && sh.strips[0].goes_to(CHAT));
+        assert!(sh.link.lock().unwrap().real_mic.name.starts_with("Headset"));
     }
 
     #[test]

@@ -395,11 +395,57 @@ pub struct Shared {
     pub message: Mutex<String>,
     /// Asks for a short test sound on the first output.
     pub chime: AtomicBool,
+    pub scope: Scope,
+    /// The channel to play without its EQ for a moment, numbered like `Scope::target`.
+    pub eq_skip: AtomicU32,
+    /// What other programs say they're playing, and buttons pressed for them.
+    pub media: Mutex<Vec<crate::media::Media>>,
+    pub media_asks: Mutex<Vec<crate::media::Ask>>,
+    /// Each program's own icon, by lowercase file name. None means it has none.
+    pub icons: Mutex<std::collections::HashMap<String, Option<Arc<crate::media::Art>>>>,
+    /// Only look for playing media while someone is looking.
+    pub media_on: AtomicBool,
     /// Another mixer is running that would fight over the devices.
     pub other_mixer: AtomicBool,
     pub devices: Mutex<Devices>,
     pub apps: Mutex<Vec<App>>,
     pub cmds: Mutex<Vec<Cmd>>,
+}
+
+pub const SCOPE: usize = 4096;
+
+/// The last moments of one channel after its EQ, for drawing its spectrum.
+pub struct Scope {
+    /// 0 is nobody, then sources, then outputs.
+    pub target: AtomicU32,
+    pub at: AtomicU32,
+    ring: Box<[AtomicF32]>,
+}
+
+impl Default for Scope {
+    fn default() -> Self {
+        Self { target: Default::default(), at: Default::default(), ring: (0..SCOPE).map(|_| AtomicF32::default()).collect() }
+    }
+}
+
+impl Scope {
+    fn feed(&self, who: usize, buf: &[[f32; 2]]) {
+        if self.target.load(Relaxed) as usize != who + 1 {
+            return;
+        }
+        let at = self.at.load(Relaxed);
+        for (k, f) in buf.iter().enumerate() {
+            self.ring[(at as usize + k) % SCOPE].set((f[0] + f[1]) * 0.5);
+        }
+        self.at.store(at.wrapping_add(buf.len() as u32), Relaxed);
+    }
+    /// The newest samples, oldest first.
+    pub fn read(&self, out: &mut [f32]) {
+        let (at, n) = (self.at.load(Relaxed) as usize, out.len());
+        for (k, v) in out.iter_mut().enumerate() {
+            *v = self.ring[at.wrapping_sub(n).wrapping_add(k) % SCOPE].get();
+        }
+    }
 }
 
 /// Lets a device loop notice that it should close or reopen.
@@ -626,6 +672,7 @@ impl Mixer {
         for b in self.buses.iter_mut() {
             b[..n].fill([0.0; 2]);
         }
+        let skip = shared.eq_skip.load(Relaxed) as usize;
         let any_solo = shared.strips.iter().any(|s| s.solo.load(Relaxed));
         let mut tmp = [[0f32; 2]; BLOCK];
         for (i, p) in shared.strips.iter().enumerate() {
@@ -656,7 +703,10 @@ impl Mixer {
                     fx.eq.seen = gen;
                 }
             }
-            fx.eq.run(buf);
+            if skip != i + 1 {
+                fx.eq.run(buf);
+            }
+            shared.scope.feed(i, buf);
             let fine = self.dsp[i].fine;
             let (echo, reverb, limit) = (p.echo.get(), p.reverb.get(), p.limit.get());
             if echo > 0.0 {
@@ -712,7 +762,10 @@ impl Mixer {
                     fx.eq.seen = gen;
                 }
             }
-            fx.eq.run(buf);
+            if skip != STRIPS + o + 1 {
+                fx.eq.run(buf);
+            }
+            shared.scope.feed(STRIPS + o, buf);
             let g = if p.mute.load(Relaxed) { 0.0 } else { level(p.gain_db.get()) };
             dsp::ramp(buf, self.out_gain[o], g);
             self.out_gain[o] = g;
