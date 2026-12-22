@@ -24,7 +24,7 @@ BrandingText "OpenVB ${VERSION}"
 !define MUI_ABORTWARNING
 !define MUI_COMPONENTSPAGE_NODESC
 !define MUI_FINISHPAGE_TITLE "OpenVB is installed"
-!define MUI_FINISHPAGE_TEXT "Find it in the Start menu.$\r$\n$\r$\nTo use OpenVB as your PC's speakers or mic, you also need a virtual cable. VB-CABLE is free, and works after a restart."
+!define MUI_FINISHPAGE_TEXT "Find it in the Start menu.$\r$\n$\r$\nOpenVB can take over your PC's sound and mic with one click if you have Steam. Without Steam, install the free VB-CABLE and restart first."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\openvb.exe"
 !define MUI_FINISHPAGE_LINK "Get VB-CABLE"
 !define MUI_FINISHPAGE_LINK_LOCATION "https://vb-audio.com/Cable/"

@@ -60,8 +60,14 @@ pub fn run_main(_: &Output, _: Latency, m: &mut Mixer, slot: &Slot<Output>, stop
 pub fn watch(sh: &Shared, tick: &mut dyn FnMut()) {
     let d = |n: &str| Device { id: n.into(), name: n.into() };
     *sh.devices.lock().unwrap() = Devices {
-        mics: vec![d("Microphone (USB Audio)"), d("CABLE Output (VB-Audio Virtual Cable)")],
-        outs: vec![d("Speakers (Realtek High Definition Audio)"), d("Headphones (USB Audio)"), d("CABLE Input (VB-Audio Virtual Cable)")],
+        mics: vec![d("Microphone (USB Audio)"), d("Microphone (Steam Streaming Microphone)"), d("CABLE Output (VB-Audio Virtual Cable)")],
+        outs: vec![
+            d("Speakers (Realtek High Definition Audio)"),
+            d("Headphones (USB Audio)"),
+            d("Speakers (Steam Streaming Speakers)"),
+            d("Speakers (Steam Streaming Microphone)"),
+            d("CABLE Input (VB-Audio Virtual Cable)"),
+        ],
         default_mic: d("Microphone (USB Audio)"),
         default_out: d("Speakers (Realtek High Definition Audio)"),
     };

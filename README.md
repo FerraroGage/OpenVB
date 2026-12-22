@@ -44,15 +44,22 @@ A red line through an output button means that route would feed back, so it is o
 
 ## Connecting it to Windows
 
-Windows only lets a signed driver create a new speaker or microphone, so OpenVB uses a virtual cable.
+The first time OpenVB opens, **Set it up** sends the PC's sound and your mic through it. You can change
+this later in Settings, under Windows.
 
-1. Install [VB-CABLE](https://vb-audio.com/Cable/) and restart the PC.
-2. Open Settings, then Windows, and turn on **PC sound** or **My mic**. Both at once takes two cables.
+Windows only lets a signed driver create a new speaker or microphone, so OpenVB borrows virtual devices
+the PC already has:
+
+- **Steam** installs virtual speakers and a virtual mic, which is enough for both. Steam's mic doesn't work
+  on every PC. If friends can't hear you, add VB-CABLE.
+- **[VB-CABLE](https://vb-audio.com/Cable/)** is a free virtual cable. OpenVB prefers it for the mic. Restart
+  the PC after installing it, then turn the switches off and on.
 
 OpenVB sets the Windows defaults, follows along when you plug in a headset, and puts your own devices
 back when you quit. If it ever crashes, open it again or pick your speakers in Windows Sound settings.
+Steam Remote Play uses the same virtual devices, so turn the switches off while you stream.
 
-Without a cable you can still add single programs. That copies their sound, so you also hear the
+With neither, you can still add your mic and single programs. That copies their sound, so you also hear the
 original.
 
 ## Network audio

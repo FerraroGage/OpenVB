@@ -968,7 +968,7 @@ pub fn howls(src: &Source, out: &Device, default_mic: &Device) -> bool {
 pub fn same_cable(mic: &str, out: &str) -> bool {
     let tag = |s: &str| s.split_once('(').map(|(a, b)| (a.to_lowercase(), b.to_lowercase()));
     match (tag(mic), tag(out)) {
-        (Some((ma, mb)), Some((oa, ob))) => mb == ob && ma.contains("cable") && oa.contains("cable"),
+        (Some((ma, mb)), Some((oa, ob))) => mb == ob && (ma.contains("cable") && oa.contains("cable") || mb.contains("steam streaming microphone")),
         _ => false,
     }
 }

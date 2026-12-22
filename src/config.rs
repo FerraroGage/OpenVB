@@ -76,6 +76,8 @@ pub struct Config {
     pub link: Link,
     /// Closing the window hides it by the clock instead of quitting.
     pub tray: bool,
+    /// The welcome screen has been answered.
+    pub greeted: bool,
     /// Where the boxes sit on the wiring page: sources first, then outputs.
     pub map: Vec<[f32; 2]>,
 }
@@ -103,6 +105,7 @@ impl Default for Config {
             shortcuts: vec![],
             link: Link::default(),
             tray: false,
+            greeted: false,
             map: vec![],
         }
     }
@@ -197,6 +200,7 @@ impl Config {
         c.tidy();
         (c.look, c.theme, c.accent, c.looks) = (self.look, self.theme, self.accent, self.looks.clone());
         (c.advanced, c.tray, c.link, c.latency) = (self.advanced, self.tray, self.link.clone(), self.latency);
+        (c.greeted, c.map) = (true, self.map.clone());
         Some(c)
     }
 

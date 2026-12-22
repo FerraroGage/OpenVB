@@ -419,46 +419,8 @@ impl Window {
     }
 
     fn windows_page(&mut self, ui: &mut Ui, devices: &Devices) {
-        let sh = self.engine.shared.clone();
         heading(ui, "Connect to Windows", "Send the PC's sound and your mic through OpenVB without touching Sound settings.");
-        let cables = link::cables(devices).len();
-        let l = sh.link.lock().unwrap().clone();
-        if cables == 0 {
-            ui.label("This needs a virtual cable, a free driver that carries sound between programs. Install VB-CABLE, restart the PC, and the switches below turn on.");
-            ui.add_space(4.0);
-            ui.hyperlink_to("Get VB-CABLE", "https://vb-audio.com/Cable/");
-            ui.add_space(8.0);
-        }
-        let (mut pc, mut mic) = (l.pc, l.mic);
-        let to = if l.pc && !l.real_out.name.is_empty() {
-            format!("You hear it on {}. Plug in a headset and it moves over.", l.real_out.name)
-        } else {
-            "Games, music and calls all get a fader here. You hear them on your usual device.".into()
-        };
-        if switch(ui, pc, "PC sound goes through OpenVB", &to, cables > 0 || l.pc) {
-            pc = !pc;
-            if cables < 2 {
-                mic = false;
-            }
-        }
-        let from = if l.mic && !l.real_mic.name.is_empty() {
-            format!("Using {}. Programs hear the cleaned-up version.", l.real_mic.name)
-        } else {
-            "Discord and games hear your mic after your tone and noise settings.".into()
-        };
-        if switch(ui, mic, "My mic goes through OpenVB", &from, cables > 0 || l.mic) {
-            mic = !mic;
-            if cables < 2 {
-                pc = false;
-            }
-        }
-        if cables == 1 {
-            ui.label(egui::RichText::new("You have one cable, so only one of these can be on. A second cable allows both.").color(th().dim));
-        }
-        if (pc, mic) != (l.pc, l.mic) {
-            link::connect(&sh, pc, mic, &crate::backend::set_default);
-        }
-        ui.label(egui::RichText::new("Windows gets its own devices back when you quit OpenVB.").color(th().dim));
+        self.connection(ui, devices);
 
         section(ui, "Starting and closing");
         let starts = *self.set.starts.get_or_insert_with(shell::starts_with_windows);
@@ -470,6 +432,123 @@ impl Window {
         if switch(ui, self.config.tray, "Keep running when closed", "The X button hides OpenVB next to the clock. Right-click the icon to quit.", true) {
             self.config.tray = !self.config.tray;
         }
+    }
+
+    /// The switches, and which real devices sit behind them.
+    fn connection(&mut self, ui: &mut Ui, devices: &Devices) {
+        let sh = self.engine.shared.clone();
+        let (can_pc, can_mic, both) = link::abilities(devices);
+        let l = sh.link.lock().unwrap().clone();
+        if !can_pc || !can_mic {
+            ui.label("This PC has no virtual speakers or mic to borrow. Installing Steam or the free VB-CABLE adds them. Restart the PC after, and the switches below turn on.");
+            ui.hyperlink_to("Get VB-CABLE", "https://vb-audio.com/Cable/");
+            ui.add_space(8.0);
+        }
+        let (mut pc, mut mic) = (l.pc, l.mic);
+        if switch(ui, pc, "PC sound goes through OpenVB", "Games, music and calls all get a fader here. Plug in a headset and it moves over.", can_pc || l.pc) {
+            pc = !pc;
+            mic &= both || !pc;
+        }
+        if switch(ui, mic, "My mic goes through OpenVB", "Programs hear your mic after your tone and noise settings.", can_mic || l.mic) {
+            mic = !mic;
+            pc &= both || !mic;
+        }
+        if can_pc && can_mic && !both {
+            ui.label(egui::RichText::new("This PC can do one of these at a time. A second virtual cable allows both.").color(th().dim));
+        }
+        if (pc, mic) != (l.pc, l.mic) {
+            link::connect(&sh, pc, mic, &crate::backend::set_default);
+        }
+        self.real_pickers(ui, devices, l.pc, l.mic);
+        if l.mic && l.mic_in.name.contains("Steam") {
+            ui.label(
+                egui::RichText::new("If friends can't hear you, install VB-CABLE and turn the mic switch off and on. Steam's mic doesn't work on every PC.")
+                    .color(th().dim),
+            );
+        }
+        ui.label(egui::RichText::new("Windows gets its own devices back when you quit OpenVB.").color(th().dim));
+    }
+
+    fn real_pickers(&mut self, ui: &mut Ui, devices: &Devices, out: bool, mic: bool) {
+        let sh = self.engine.shared.clone();
+        let l = sh.link.lock().unwrap().clone();
+        for (show, id, label, now, all) in [(out, "hear", "Hear it on", &l.real_out, &devices.outs), (mic, "talk", "Talk into", &l.real_mic, &devices.mics)] {
+            if !show {
+                continue;
+            }
+            let mut pick = None;
+            ui.horizontal(|ui| {
+                ui.add_sized([80.0, 24.0], egui::Label::new(label));
+                egui::ComboBox::from_id_salt(id).width(320.0).truncate().selected_text(&now.name).show_ui(ui, |ui| {
+                    for d in link::real_devices(all) {
+                        if ui.selectable_label(d.id == now.id, &d.name).clicked() {
+                            pick = Some(d);
+                        }
+                    }
+                });
+            });
+            match pick {
+                Some(d) if id == "hear" => link::listen_on(&sh, &d),
+                Some(d) => link::talk_into(&sh, &d),
+                None => {}
+            }
+        }
+        ui.add_space(4.0);
+    }
+
+    /// First run: one button that sets everything up.
+    pub fn welcome_page(&mut self, ui: &mut Ui, devices: &Devices) {
+        let sh = self.engine.shared.clone();
+        {
+            // Guess the real devices once, so there is something sensible to show.
+            let mut l = sh.link.lock().unwrap();
+            if l.real_out.id.is_empty() {
+                l.real_out = link::real(&devices.default_out, &l.real_out, &devices.outs);
+            }
+            if l.real_mic.id.is_empty() {
+                l.real_mic = link::real(&devices.default_mic, &l.real_mic, &devices.mics);
+            }
+        }
+        let area = ui.available_rect_before_wrap();
+        let card = Rect::from_center_size(area.center(), vec2(area.width().min(560.0), area.height().min(330.0)));
+        ui.painter().rect_filled(card, 2.0, th().panel);
+        let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("welcome").max_rect(card.shrink(24.0)));
+        let ui = &mut ui;
+        let (can_pc, can_mic, both) = link::abilities(devices);
+        ui.label(egui::RichText::new("Set up OpenVB").font(bold(22.0)));
+        ui.add_space(6.0);
+        let what = match (can_pc, can_mic, both) {
+            (_, _, true) => "One click sends all of your PC's sound and your mic through OpenVB. There's nothing else to install.",
+            (true, ..) => "One click sends all of your PC's sound through OpenVB. There's nothing else to install.",
+            (_, true, _) => "One click sends your mic through OpenVB. There's nothing else to install.",
+            _ => "You can mix your mic and any program right away. To send all of your PC's sound through OpenVB, install Steam or the free VB-CABLE first.",
+        };
+        ui.label(what);
+        if !can_pc && !can_mic {
+            ui.hyperlink_to("Get VB-CABLE", "https://vb-audio.com/Cable/");
+        }
+        ui.add_space(14.0);
+        self.real_pickers(ui, devices, can_pc, both || (can_mic && !can_pc));
+        ui.add_space(4.0);
+        if can_pc || can_mic {
+            ui.label(egui::RichText::new("Close Voicemeeter or any other mixer first. Quitting OpenVB puts your devices back.").color(th().dim));
+        }
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            if (can_pc || can_mic) && toggle(ui, vec2(140.0, 34.0), "Set it up", true, th().accent).clicked() {
+                let l = sh.link.lock().unwrap().clone();
+                link::connect(&sh, can_pc, both || !can_pc, &crate::backend::set_default);
+                // Keep the devices chosen above, not Windows' own pick.
+                link::listen_on(&sh, &l.real_out);
+                link::talk_into(&sh, &l.real_mic);
+                self.config.greeted = true;
+            }
+            if toggle(ui, vec2(140.0, 34.0), if can_pc || can_mic { "Not now" } else { "Start mixing" }, false, th().accent).clicked() {
+                self.config.greeted = true;
+            }
+        });
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("You can change this any time in Settings, under Windows.").color(th().dim));
     }
 
     fn shortcuts(&mut self, ui: &mut Ui) {

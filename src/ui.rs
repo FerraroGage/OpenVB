@@ -133,6 +133,9 @@ impl Window {
         ui.horizontal_centered(|ui| {
             ui.label(egui::RichText::new("OpenVB").font(bold(21.0)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !self.config.greeted {
+                    return;
+                }
                 if toggle(ui, vec2(84.0, 26.0), if self.set.open { "Done" } else { "Settings" }, self.set.open, th().text).clicked() {
                     self.set.open = !self.set.open;
                 }
@@ -855,6 +858,10 @@ impl eframe::App for Window {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(now.max(min)));
             }
             self.fitted = Some(fit);
+        }
+        if !self.config.greeted {
+            egui::CentralPanel::default().frame(pad).show(ui, |ui| self.welcome_page(ui, &devices));
+            return;
         }
         if self.set.open {
             egui::CentralPanel::default().frame(pad).show(ui, |ui| self.settings_page(ui, &devices));
