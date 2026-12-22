@@ -16,7 +16,7 @@ jobs:
           command -v makensis || [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ] || choco install nsis -y
           export PATH="$PATH:/c/Program Files (x86)/NSIS"
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          makensis -DVERSION="$version" -DEXE=../target/release/openvb.exe installer/openvb.nsi
+          makensis -DVERSION="$version" -DEXE='..\target\release\openvb.exe' installer/openvb.nsi
       - uses: actions/upload-artifact@v4
         with:
           name: openvb

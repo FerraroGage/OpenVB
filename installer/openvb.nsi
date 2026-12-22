@@ -1,5 +1,5 @@
 ; Builds the OpenVB installer:
-;   makensis -DVERSION=1.2.3 -DEXE=../target/release/openvb.exe installer/openvb.nsi
+;   makensis -DVERSION=1.2.3 -DEXE=..\target\release\openvb.exe installer/openvb.nsi
 Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
