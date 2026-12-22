@@ -10,10 +10,19 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: cargo test --release
       - run: cargo build --release
+      - name: Build installer
+        shell: bash
+        run: |
+          command -v makensis || [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ] || choco install nsis -y
+          export PATH="$PATH:/c/Program Files (x86)/NSIS"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          makensis -DVERSION="$version" -DEXE=../target/release/openvb.exe installer/openvb.nsi
       - uses: actions/upload-artifact@v4
         with:
           name: openvb
-          path: target/release/openvb.exe
+          path: |
+            target/release/openvb.exe
+            installer/OpenVB-*-setup.exe
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -27,4 +36,4 @@ jobs:
           7z a "$zip" OpenVB
           gh release view "$GITHUB_REF_NAME" ||
             gh release create "$GITHUB_REF_NAME" --prerelease --title "OpenVB ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
-          gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+          gh release upload "$GITHUB_REF_NAME" "$zip" installer/OpenVB-*-setup.exe --clobber

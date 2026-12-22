@@ -14,12 +14,14 @@ mod os {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
     use tray_icon::{Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
     use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
+    use windows::Win32::System::Threading::{CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE};
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, PostMessageW, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW, WM_CLOSE};
 
     const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
     const NAME: PCWSTR = w!("OpenVB");
+    const QUIT_EVENT: PCWSTR = w!("Local\\OpenVB.Quit");
 
     fn window() -> Option<HWND> {
         // The class name keeps this from matching a folder window called OpenVB.
@@ -46,6 +48,44 @@ mod os {
         true
     }
 
+    /// Close for real, even if closing normally hides to the tray.
+    fn quit(ctx: &eframe::egui::Context) {
+        QUIT.store(true, Relaxed);
+        show();
+        if let Some(h) = window() {
+            unsafe {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Let `openvb --quit` close this copy, which the installer uses before replacing it.
+    pub fn listen_for_quit(ctx: &eframe::egui::Context) {
+        let ctx = ctx.clone();
+        std::thread::spawn(move || unsafe {
+            if let Ok(e) = CreateEventW(None, false, false, QUIT_EVENT) {
+                WaitForSingleObject(e, INFINITE);
+                // The handle stays open on purpose: it vanishes when this process is gone.
+                quit(&ctx);
+            }
+        });
+    }
+
+    /// Ask a running copy to quit, and wait until it has put the Windows devices back.
+    pub fn ask_to_quit() {
+        for k in 0..100 {
+            unsafe {
+                let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, QUIT_EVENT) else { return };
+                if k == 0 {
+                    let _ = SetEvent(e);
+                }
+                let _ = CloseHandle(e);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
     pub fn tray(ctx: &eframe::egui::Context) -> Option<TrayIcon> {
         let img = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).ok()?;
         let menu = Menu::new();
@@ -66,18 +106,14 @@ mod os {
                 c.request_repaint();
             }
         }));
-        let (c, quit) = (ctx.clone(), quit.id().clone());
+        let (c, quit_id) = (ctx.clone(), quit.id().clone());
         MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
-            show();
-            if *e.id() == quit {
-                QUIT.store(true, Relaxed);
-                if let Some(h) = window() {
-                    unsafe {
-                        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-                    }
-                }
+            if *e.id() == quit_id {
+                self::quit(&c);
+            } else {
+                show();
+                c.request_repaint();
             }
-            c.request_repaint();
         })));
         Some(icon)
     }
@@ -122,6 +158,8 @@ mod os {
     pub fn show() -> bool {
         false
     }
+    pub fn listen_for_quit(_: &eframe::egui::Context) {}
+    pub fn ask_to_quit() {}
     pub fn tray(_: &eframe::egui::Context) -> Option<()> {
         None
     }

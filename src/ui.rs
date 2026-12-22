@@ -94,6 +94,7 @@ impl Window {
                 w.expansion = 0.0;
             }
         });
+        shell::listen_for_quit(&cc.egui_ctx);
         let shared = Arc::new(Shared::default());
         shared.visible.store(true, Relaxed);
         let config = Config::load();

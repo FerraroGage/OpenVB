@@ -1,8 +1,10 @@
-Second public beta. The new features have had very little testing on real PCs.
+Adds a proper installer. The features are the same as 0.2.0, and they have still had very little testing on real PCs.
 
-**To run it:** download the zip below, unzip it and open `openvb.exe`. Windows may warn that the publisher is unknown, because the file isn't signed.
+**To install:** download the setup file below and run it. It doesn't need an admin password. Windows may warn that the publisher is unknown, because the file isn't signed. If you'd rather not install, use the zip.
 
-New:
+**Updating from 0.2.0:** quit OpenVB before running the setup.
+
+What's in OpenVB:
 
 - Connect to Windows: OpenVB can be the PC's speakers and mic, and follows when you plug in a headset (needs a virtual cable)
 - Noise removal with eight choices, or load your own model

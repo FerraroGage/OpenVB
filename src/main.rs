@@ -17,6 +17,10 @@ mod ui;
 mod wiring;
 
 fn main() -> eframe::Result {
+    if std::env::args().any(|a| a == "--quit") {
+        shell::ask_to_quit();
+        return Ok(());
+    }
     // Opening it twice would fight over the same devices, so show the one already running.
     if shell::show() {
         return Ok(());

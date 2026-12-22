@@ -8,7 +8,8 @@ all PC sound, files, network) into up to eight outputs.
 This is an early beta with very little testing on real PCs so far. If something breaks, open an
 issue with a screenshot of the Advanced view.
 
-Download the zip from [Releases](../../releases), unzip it and run `openvb.exe`. Nothing to install.
+Download `OpenVB-...-setup.exe` from [Releases](../../releases) and run it. It installs just for you, so it
+doesn't need an admin password. Prefer not to install? Take the zip and run `openvb.exe` from anywhere.
 Windows may warn that the publisher is unknown, because the file isn't signed. Settings save to
 `%APPDATA%\OpenVB\settings.json`.
 
@@ -73,7 +74,7 @@ after a dropout.
 ## Building
 
 You need Rust 1.95 or newer. Run `cargo build --release` on Windows. `build-windows.sh` cross-compiles
-from Linux. Capturing single programs needs Windows 10 version 2004 or newer.
+from Linux. The installer is built with NSIS from `installer/openvb.nsi`. Capturing single programs needs Windows 10 version 2004 or newer.
 
 ## License
 
