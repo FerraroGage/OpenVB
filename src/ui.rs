@@ -1062,7 +1062,7 @@ impl eframe::App for Window {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.config.quit_on_close && self._tray.is_some() && !shell::QUIT.load(Relaxed) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.hiding = 3;
+            self.hiding = 2;
         }
         // The extra windows close first. They can't once this one is gone.
         if self.hiding > 0 {
@@ -1077,7 +1077,13 @@ impl eframe::App for Window {
         self.tucked = self.hiding > 0 || shell::hidden();
         let hidden = self.tucked || away;
         self.engine.shared.visible.store(!hidden, Relaxed);
-        ctx.request_repaint_after(Duration::from_millis(if hidden { 500 } else { 33 }));
+        // Full speed until it's really gone, or closing would seem stuck.
+        let pace = match (self.hiding > 0, hidden) {
+            (true, _) => 5,
+            (_, true) => 500,
+            _ => 33,
+        };
+        ctx.request_repaint_after(Duration::from_millis(pace));
 
         for i in 0..STRIPS {
             let want = self.engine.shared.strips[i].cleaner.lock().unwrap().clone();
