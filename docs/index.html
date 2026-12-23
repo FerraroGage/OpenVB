@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenVB: free, open-source Voicemeeter alternative in Rust</title>
+<meta name="description" content="OpenVB is a free, open-source Voicemeeter alternative for Windows, written in Rust. Mix mics, programs and music, with EQ and noise removal.">
+<link rel="canonical" href="https://ferrarogage.github.io/OpenVB/">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="OpenVB: a free Voicemeeter alternative written in Rust">
+<meta property="og:description" content="OpenVB is a free, open-source Voicemeeter alternative for Windows, written in Rust. Mix mics, programs and music, with EQ and noise removal.">
+<meta property="og:url" content="https://ferrarogage.github.io/OpenVB/">
+<meta property="og:image" content="https://ferrarogage.github.io/OpenVB/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">[{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "OpenVB", "description": "OpenVB is a free, open-source Voicemeeter alternative for Windows, written in Rust. Mix mics, programs and music, with EQ and noise removal.", "url": "https://ferrarogage.github.io/OpenVB/", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows 10, Windows 11", "license": "https://opensource.org/license/mit", "downloadUrl": "https://github.com/FerraroGage/OpenVB/releases/latest", "screenshot": "https://ferrarogage.github.io/OpenVB/simple.png", "sameAs": "https://github.com/FerraroGage/OpenVB", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is there a Voicemeeter alternative written in Rust?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. OpenVB is a Windows audio mixer written in Rust, with the code on GitHub under the MIT license."}}, {"@type": "Question", "name": "Is OpenVB free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, all of it. There is no paid version, account or activation code."}}, {"@type": "Question", "name": "Does it need a virtual cable?", "acceptedAnswer": {"@type": "Answer", "text": "Only if you want OpenVB to be the PC's speakers and mic. For that it uses the virtual devices that come with Steam, or the free VB-CABLE. Without either, you can still add your mic and single programs, but you will also hear the originals."}}, {"@type": "Question", "name": "Can I send Discord, a game and music to different places?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Add each program as its own source, then pick which outputs hear it. This needs Windows 10 version 2004 or newer."}}, {"@type": "Question", "name": "Can it remove background noise from my mic?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. There are eight built-in choices and an optional AI one that downloads inside the app. They all run on your PC, and your voice isn't sent anywhere."}}, {"@type": "Question", "name": "Does it work on Mac or Linux?", "acceptedAnswer": {"@type": "Answer", "text": "No. OpenVB is for Windows."}}, {"@type": "Question", "name": "Why does Windows warn me about the setup file?", "acceptedAnswer": {"@type": "Answer", "text": "The file isn't signed, so Windows doesn't know the publisher. The source code is public if you would rather read it or build it yourself."}}, {"@type": "Question", "name": "Is it made by VB-Audio?", "acceptedAnswer": {"@type": "Answer", "text": "No. OpenVB is an independent project. It isn't connected to VB-Audio and shares no code with Voicemeeter."}}]}]</script>
+<style>
+@font-face{font-family:Plex;src:url(IBMPlexSansCondensed-Medium.ttf);font-weight:400;font-display:swap}
+@font-face{font-family:Plex;src:url(IBMPlexSansCondensed-SemiBold.ttf);font-weight:700;font-display:swap}
+*{box-sizing:border-box}
+body{margin:0;background:#1b2027;color:#dfe4ea;font:19px/1.55 Plex,"Segoe UI",sans-serif}
+main,header,footer{max-width:1100px;margin:auto;padding:0 20px}
+header{display:flex;align-items:center;gap:12px;padding-top:20px;padding-bottom:20px}
+header img{width:34px;height:34px}
+header b{font-size:21px;margin-right:auto}
+a{color:#7db4f5}
+header a,footer a{display:inline-block;padding:10px 0}
+h1{font-size:clamp(34px,6vw,54px);line-height:1.1;margin:36px 0 14px;max-width:17em}
+h2{font-size:29px;line-height:1.2;margin:64px 0 10px}
+h3{font-size:20px;margin:26px 0 2px}
+p{max-width:38em;margin:0 0 14px}
+.get{display:inline-block;background:#2b78d8;color:#fff;font-weight:700;text-decoration:none;border-radius:8px;padding:13px 22px;margin:8px 0}
+.get:hover{background:#3a86e4}
+:focus-visible{outline:3px solid #7db4f5;outline-offset:3px}
+.dim{color:#a3adb9;font-size:17px}
+.shot{display:block;width:100%;height:auto;border-radius:10px;border:1px solid #39424e;margin:22px 0}
+.table{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:560px;margin:16px 0}
+th,td{text-align:left;vertical-align:top;padding:11px 16px 11px 0;border-bottom:1px solid #39424e}
+button{font:inherit;color:inherit;background:#262c35;border:1px solid #39424e;border-radius:8px;padding:10px 16px;min-height:44px;cursor:pointer}
+footer{margin-top:70px;padding-bottom:40px;border-top:1px solid #39424e;padding-top:18px}
+@media(max-width:600px){table{min-width:0;font-size:16px}th,td{padding-right:10px;overflow-wrap:anywhere}}
+</style>
+</head>
+<body>
+<header><img src="icon.png" alt=""><b>OpenVB</b><a href="https://github.com/FerraroGage/OpenVB">Source on GitHub</a></header>
+<main>
+<h1>A free Voicemeeter alternative for Windows, written in Rust</h1>
+<p>OpenVB puts your mic, games, Discord and music on their own faders and sends each one wherever you want. The EQ, noise removal and mixer share one window.</p>
+<div id="other" hidden><p>This is a Windows app. Send yourself the link and open it on your PC.</p><p><button id="copy">Copy link</button></p></div>
+<div id="win"><a class="get" id="get" href="https://github.com/FerraroGage/OpenVB/releases/latest">Download for Windows</a>
+<p class="dim">Free and open source. No admin password needed. Windows may warn that the publisher is unknown, because the file isn't signed. There's also a zip on the <a href="https://github.com/FerraroGage/OpenVB/releases/latest">release page</a>.</p></div>
+<img class="shot" src="simple.png" width="1300" height="860" alt="OpenVB mixing a mic, Minecraft, Discord and Spotify, with the studio mic, equalizer and now playing panels below">
+
+<h2>Your mic, cleaned up</h2>
+<p>Press <b>Tune to my voice</b>, talk for a few seconds, and OpenVB sets the noise removal, volume and EQ for you. <b>Hear myself</b> loops your voice so you can hear each change as you make it.</p>
+<p>There are eight kinds of noise removal built in. A stronger AI one and a gate that only opens for speech download inside the app if you want them, and run on your PC.</p>
+
+<h2>Send any sound anywhere</h2>
+<p>Mix up to eight sources into up to eight outputs. A source can be a mic, one program, all PC sound, a sound file or a VBAN network stream. The wire map connects left and right separately.</p>
+<img class="shot" src="wiring.png" width="720" height="470" loading="lazy" style="max-width:720px" alt="The OpenVB wire map, connecting left and right sides of sources to outputs">
+
+<h2>Move the panels around</h2>
+<p>Drag a tab to put its panel somewhere else, or press + to add one. Save the layouts you like. Advanced mode adds a gate, compressor, limiter, reverb, echo and pan to each source.</p>
+<img class="shot" src="advanced.png" width="1300" height="860" loading="lazy" alt="OpenVB in advanced mode with knobs on every source">
+
+<h2>OpenVB and Voicemeeter compared</h2>
+<div class="table"><table><thead><tr><td></td><th scope="col">OpenVB</th><th scope="col">Voicemeeter</th></tr></thead><tbody>
+<tr><th scope="row">Price</th><td>Free</td><td>Donationware. Potato asks for an activation code</td></tr>
+<tr><th scope="row">Source code</th><td>Open, MIT license</td><td>Closed</td></tr>
+<tr><th scope="row">Inputs and outputs</th><td>Up to 8 and 8</td><td>3 and 3 (Standard), 5 and 5 (Banana), 8 and 8 (Potato)</td></tr>
+<tr><th scope="row">Virtual devices</th><td>Borrows Steam's or VB-CABLE's</td><td>Installs its own</td></tr>
+<tr><th scope="row">Capture one program</th><td>Yes, picked from a list</td><td>Send the program to a virtual input</td></tr>
+<tr><th scope="row">Mic noise removal</th><td>Eight built in, one AI download</td><td>Potato</td></tr>
+<tr><th scope="row">VBAN network audio</th><td>16-bit stereo</td><td>Yes, with more formats</td></tr>
+<tr><th scope="row">ASIO, MIDI, surround</th><td>No</td><td>Yes</td></tr>
+<tr><th scope="row">Track record</th><td>New in December 2026</td><td>Many years</td></tr>
+</tbody></table></div>
+<p>Pick Voicemeeter if you need ASIO, MIDI or its own virtual devices. Pick OpenVB if you want something open source with the mic, EQ and mixer on one screen.</p>
+
+<h2>Questions</h2>
+<h3>Is there a Voicemeeter alternative written in Rust?</h3><p>Yes. OpenVB is a Windows audio mixer written in Rust, with the code on GitHub under the MIT license.</p><h3>Is OpenVB free?</h3><p>Yes, all of it. There is no paid version, account or activation code.</p><h3>Does it need a virtual cable?</h3><p>Only if you want OpenVB to be the PC's speakers and mic. For that it uses the virtual devices that come with Steam, or the free VB-CABLE. Without either, you can still add your mic and single programs, but you will also hear the originals.</p><h3>Can I send Discord, a game and music to different places?</h3><p>Yes. Add each program as its own source, then pick which outputs hear it. This needs Windows 10 version 2004 or newer.</p><h3>Can it remove background noise from my mic?</h3><p>Yes. There are eight built-in choices and an optional AI one that downloads inside the app. They all run on your PC, and your voice isn't sent anywhere.</p><h3>Does it work on Mac or Linux?</h3><p>No. OpenVB is for Windows.</p><h3>Why does Windows warn me about the setup file?</h3><p>The file isn't signed, so Windows doesn't know the publisher. The source code is public if you would rather read it or build it yourself.</p><h3>Is it made by VB-Audio?</h3><p>No. OpenVB is an independent project. It isn't connected to VB-Audio and shares no code with Voicemeeter.</p>
+</main>
+<footer class="dim">MIT license. Voicemeeter and VB-CABLE belong to VB-Audio, which has nothing to do with this project.<br><a href="https://github.com/FerraroGage/OpenVB/issues">Report a problem</a></footer>
+<script>
+var ua=navigator.userAgent;
+if(!/Windows/.test(ua)&&/Android|iPhone|iPad|Macintosh|Linux/.test(ua)){
+  document.getElementById('other').hidden=false;
+  document.getElementById('copy').onclick=function(){var b=this;navigator.clipboard.writeText('https://ferrarogage.github.io/OpenVB/').then(function(){b.textContent='Copied'},function(){b.textContent='https://ferrarogage.github.io/OpenVB/'})};
+}
+fetch('https://api.github.com/repos/FerraroGage/OpenVB/releases/latest').then(function(r){return r.json()}).then(function(r){
+  var f=(r.assets||[]).find(function(a){return /-setup\.exe$/.test(a.name)});
+  if(f)document.getElementById('get').href=f.browser_download_url;
+}).catch(function(){});
+</script>
+</body>
+</html>

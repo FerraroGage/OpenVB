@@ -101,6 +101,20 @@ fn whole(v: &mut serde_json::Value) {
     }
 }
 
+/// Add a panel to one group of tabs, taking it from wherever it was.
+fn put(d: &mut Panels, p: Part, at: NodePath) {
+    let old = d.find_tab(&p);
+    if old.is_some_and(|o| o.node_path() == at) {
+        return;
+    }
+    let Ok(leaf) = d.leaf_mut(at) else { return };
+    leaf.append_tab(p);
+    // Taken out last, because an emptied panel closes and renumbers the rest.
+    if let Some(o) = old {
+        d.remove_tab(o);
+    }
+}
+
 struct View<'a>(&'a mut Window);
 
 impl TabViewer for View<'_> {
@@ -137,6 +151,9 @@ impl TabViewer for View<'_> {
             w.float = Some(*p);
             ui.close();
         }
+    }
+    fn add_popup(&mut self, ui: &mut Ui, at: NodePath) {
+        self.0.add_menu(ui, at);
     }
     fn scroll_bars(&self, _: &Part) -> [bool; 2] {
         [false, false]
@@ -176,6 +193,11 @@ fn style(ui: &Ui) -> egui_dock::Style {
     s.tab.tab_body.stroke = Stroke::NONE;
     s.tab.tab_body.corner_radius = CornerRadius { nw: 0, ne: 8, sw: 8, se: 8 };
     s.tab.tab_body.inner_margin = Margin::same(8);
+    s.buttons.add_tab_align = egui_dock::TabAddAlign::Left;
+    s.buttons.add_tab_color = t.dim;
+    s.buttons.add_tab_active_color = t.text;
+    s.buttons.add_tab_bg_fill = t.well;
+    s.buttons.add_tab_border_color = Color32::TRANSPARENT;
     s.buttons.close_tab_color = t.dim;
     s.buttons.close_tab_active_color = t.text;
     s.buttons.close_tab_bg_fill = t.edge;
@@ -189,9 +211,12 @@ impl Window {
     pub fn panels(&mut self, ui: &mut Ui) {
         let free = !self.config.locked;
         let mut d = std::mem::replace(&mut self.dock, DockState::new(vec![]));
+        self.here = d.iter_all_tabs().map(|(at, p)| (at.node_path(), *p)).collect();
         DockArea::new(&mut d)
             .style(style(ui))
             .show_close_buttons(free)
+            .show_add_buttons(free)
+            .show_add_popup(true)
             .draggable_tabs(free)
             .allowed_splits(if free { AllowedSplits::All } else { AllowedSplits::None })
             .show_leaf_close_all_buttons(false)
@@ -203,6 +228,9 @@ impl Window {
                 let r = ui.max_rect();
                 self.dock.detach_tab(at, egui::Rect::from_center_size(r.center(), vec2(460.0, 400.0).min(r.size() * 0.8)));
             }
+        }
+        if let Some((p, at)) = self.put.take() {
+            put(&mut self.dock, p, at);
         }
         // A part asked for by a button somewhere, now that the panels can be changed.
         if let Some(p) = self.wanted.take() {
@@ -222,6 +250,34 @@ impl Window {
                     }
                 });
             });
+        }
+    }
+
+    /// What the + beside the tabs offers: panels that are closed, then ones to bring over.
+    fn add_menu(&mut self, ui: &mut Ui, at: NodePath) {
+        ui.set_width(170.0);
+        // Rows touch, so there's no dead strip between them to click on.
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let here = |p: &Part| self.here.contains(&(at, *p));
+        let open = |p: &Part| self.here.iter().any(|h| h.1 == *p);
+        let closed: Vec<Part> = Part::ALL.into_iter().filter(|p| !open(p)).collect();
+        let away: Vec<Part> = Part::ALL.into_iter().filter(|p| open(p) && !here(p)).collect();
+        let mut pick = None;
+        for (title, list) in [("Add a tab", closed), ("Move here", away)] {
+            if list.is_empty() {
+                continue;
+            }
+            ui.label(egui::RichText::new(title).color(th().dim).size(13.0));
+            for p in list {
+                if ui.selectable_label(false, p.name()).clicked() {
+                    pick = Some(p);
+                }
+            }
+            ui.add_space(4.0);
+        }
+        if let Some(p) = pick {
+            self.put = Some((p, at));
+            ui.close();
         }
     }
 
@@ -384,6 +440,21 @@ pub fn group_head(ui: &Ui, r: egui::Rect, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plus_adds_and_moves_tabs() {
+        for (name, _) in LAYOUTS {
+            for p in Part::ALL {
+                for q in Part::ALL {
+                    let mut d = layout(name);
+                    let Some(at) = d.find_tab(&q) else { continue };
+                    put(&mut d, p, at.node_path());
+                    assert_eq!(d.iter_all_tabs().filter(|t| *t.1 == p).count(), 1, "{name} {p:?} {q:?}");
+                    assert_eq!(d.find_tab(&p).unwrap().node_path(), d.find_tab(&q).unwrap().node_path());
+                }
+            }
+        }
+    }
 
     #[test]
     fn layouts_hold_each_panel_once_and_survive_saving() {

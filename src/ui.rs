@@ -40,6 +40,10 @@ pub struct Window {
     pub dock: crate::dock::Panels,
     /// A panel some button asked to see.
     pub wanted: Option<Part>,
+    /// A panel picked from the + beside some tabs, and those tabs.
+    pub put: Option<(Part, egui_dock::NodePath)>,
+    /// Where each open panel is, for that menu.
+    pub here: Vec<(egui_dock::NodePath, Part)>,
     pub float: Option<Part>,
     pub layout_name: String,
     dock_saved: Instant,
@@ -152,6 +156,8 @@ impl Window {
             eq: Default::default(),
             dock,
             wanted: None,
+            put: None,
+            here: Vec::new(),
             float: None,
             layout_name: String::new(),
             dock_saved: Instant::now(),

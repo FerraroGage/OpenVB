@@ -1,7 +1,10 @@
 # OpenVB
 
-A small audio mixer for Windows, written in Rust. Mix up to eight sources (mics, single programs,
-all PC sound, files, network) into up to eight outputs.
+OpenVB is a free, open-source Voicemeeter alternative for Windows, written in Rust. It mixes up to eight sources (mics,
+single programs, all PC sound, files, network) into up to eight outputs, with an EQ on each one and noise removal for
+your mic.
+
+[Website](https://ferrarogage.github.io/OpenVB/) · [Download](https://github.com/FerraroGage/OpenVB/releases/latest)
 
 ![The simple view](docs/simple.png)
 
@@ -14,6 +17,23 @@ Windows may warn that the publisher is unknown, because the file isn't signed. S
 
 Closing the window leaves OpenVB running next to the clock. Right-click its icon there to quit, or change this in
 Settings, under Windows.
+
+## OpenVB and Voicemeeter
+
+| | OpenVB | Voicemeeter |
+|---|---|---|
+| Price | Free | Donationware. Potato asks for an activation code |
+| Source code | Open, MIT license | Closed |
+| Inputs and outputs | Up to 8 and 8 | 3 and 3 (Standard), 5 and 5 (Banana), 8 and 8 (Potato) |
+| Virtual devices | Borrows Steam's or VB-CABLE's | Installs its own |
+| Capture one program | Yes, picked from a list | Send the program to a virtual input |
+| Mic noise removal | Eight built in, one AI download | Potato |
+| VBAN network audio | 16-bit stereo | Yes, with more formats |
+| ASIO, MIDI, surround | No | Yes |
+| Track record | New in December 2026 | Many years |
+
+Pick Voicemeeter if you need ASIO, MIDI or its own virtual devices. Pick OpenVB if you want something open source with
+the mic, EQ and mixer on one screen.
 
 ## Using it
 
@@ -42,8 +62,8 @@ A red line through an output button means that route would feed back, so it is o
 ## Panels
 
 The window is made of panels: Inputs, Audio, Outputs, Studio mic, EQ, AI tools, Now playing, Programs and the wire map.
-Drag a tab to move its panel beside, above or behind another. Drag the gap between two to resize. Right-click a tab to
-float it or give those channels their own look. **Layout** has ready-made arrangements, and saves yours.
+Drag a tab to move its panel beside, above or behind another. Drag the gap between two to resize. The **+** beside the tabs
+adds a panel there. Right-click a tab to float it or give those channels their own look. **Layout** has ready-made arrangements, and saves yours.
 
 ![The equalizer](docs/eq.png)
 

@@ -1,18 +1,13 @@
-The whole window is now made of panels you can move, resize and stack, and your mic gets a studio sound in one click.
+A **+** beside the tabs of every panel, so you can add or move a panel right where you want it.
 
 **To install:** download the setup file below and run it. It doesn't need an admin password. Windows may warn that the publisher is unknown, because the file isn't signed. If you'd rather not install, use the zip.
 
 **Updating:** just run the new setup. Your settings and presets are kept.
 
-New since 0.5.0:
+New since 0.6.0:
 
-- Panels: drag them anywhere, resize them, stack them as tabs or float them. Five ready-made layouts, and you can save your own
-- EQ, the studio mic and now playing sit on the main screen
-- Studio mic: press Tune to my voice and talk for a few seconds. Five ready-made sounds, and Hear myself loops your voice so you can hear every change
-- AI tools you can download inside the app: studio noise removal, and a smart gate that only opens when you talk. They run on your PC
-- New mic effects: warmth, auto level and softer S sounds
-- Start with Windows is on by default for new installs
-- These panels replace the separate windows from 0.5.0
+- Press + beside any tabs to add a closed panel there, or bring over one that's open somewhere else
+- Two mics with the same name now show who made them, so you can tell which is which
 
 What's in OpenVB:
 

@@ -214,7 +214,15 @@ impl Window {
             if mics.len() > 1 {
                 ui.horizontal_wrapped(|ui| {
                     for &m in &mics {
-                        let name = self.chan_name(m);
+                        let mut name = self.chan_name(m);
+                        // Two headsets can both be "Headset Microphone". The maker's name tells them apart.
+                        if mics.iter().any(|&o| o != m && self.chan_name(o) == name) {
+                            if let Source::Mic { name: full, .. } = sh.in_slots[m].get() {
+                                if let Some(maker) = full.split_once(" (").and_then(|f| f.1.strip_suffix(')')) {
+                                    name = maker.into();
+                                }
+                            }
+                        }
                         if toggle(ui, vec2((name.chars().count() as f32 * 7.5 + 20.0).min(180.0), 24.0), &name, m == self.voice.strip, th().accent).clicked() {
                             (self.voice.strip, self.voice.step) = (m, Step::Idle);
                             sh.take.stop();
