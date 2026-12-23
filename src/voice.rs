@@ -26,18 +26,18 @@ pub struct State {
 }
 
 /// A whole chain of settings under one name. EQ gains are for the six bands; the first is a low cut.
-struct Sound {
-    name: &'static str,
-    about: &'static str,
-    noise: f32,
-    even: f32,
-    level: f32,
-    deess: f32,
-    warm: f32,
-    eq: [f32; BANDS],
+pub struct Sound {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub noise: f32,
+    pub even: f32,
+    pub level: f32,
+    pub deess: f32,
+    pub warm: f32,
+    pub eq: [f32; BANDS],
 }
 
-const SOUNDS: [Sound; 5] = [
+pub const SOUNDS: [Sound; 5] = [
     Sound { name: "Natural", about: "Clean and honest, just better", noise: 0.75, even: 0.25, level: 0.4, deess: 0.3, warm: 0.1, eq: [0.0, -1.0, -0.5, 1.5, 1.0, 1.5] },
     Sound { name: "Podcast", about: "Close, full and steady", noise: 0.85, even: 0.5, level: 0.6, deess: 0.45, warm: 0.35, eq: [0.0, 1.0, -2.0, 2.5, 1.5, 2.0] },
     Sound { name: "Radio", about: "Deep and up front", noise: 0.9, even: 0.75, level: 0.7, deess: 0.5, warm: 0.6, eq: [3.0, 1.5, -2.5, 3.0, 2.0, 1.5] },
@@ -58,7 +58,7 @@ const QUIET: f32 = 3.0;
 const TALK: f32 = 7.0;
 const TEST: f32 = 6.0;
 
-fn chain(gains: [f32; BANDS]) -> [Band; BANDS] {
+pub fn chain(gains: [f32; BANDS]) -> [Band; BANDS] {
     let mut b = flat_eq();
     for (b, g) in b.iter_mut().zip(gains) {
         (b.gain, b.on) = (g, g.abs() > 0.2);

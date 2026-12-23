@@ -28,6 +28,7 @@ Settings, under Windows.
 | Virtual devices | Borrows Steam's or VB-CABLE's | Installs its own |
 | Capture one program | Yes, picked from a list | Send the program to a virtual input |
 | Mic noise removal | Eight built in, one AI download | Potato |
+| Recording and editing | Multitrack editor, MP3 and WAV | Banana and Potato record to a file |
 | VBAN network audio | 16-bit stereo | Yes, with more formats |
 | ASIO, MIDI, surround | No | Yes |
 | Track record | New in December 2026 | Many years |
@@ -74,6 +75,34 @@ adds a panel there. Right-click a tab to float it or give those channels their o
   and **After** compare.
 - Five ready-made sounds: Natural, Podcast, Radio, Gaming and Soft.
 - Sliders for noise removal, even volume, auto level, warmth, S sounds and a gate.
+
+## Editor
+
+**Editor** at the top opens a multitrack recorder. Start from a template (podcast, voice-over, gameplay, singing and
+more), save your own, or open any sound file.
+
+![The editor](docs/editor.png)
+
+- Each track records its own source, so your mic, a Discord guest and the game stay separate. Sing or talk along to
+  what's already there and it lines up.
+- Drag across a wave to select. **Split**, **Cut out**, copy, paste, trim the ends and drag the corners to fade.
+- **Shorten pauses** trims long silences. **Match loudness** evens out clips. **Bleep** covers a word.
+- Music gets quieter by itself while someone talks. Voice tracks have the same five sounds as the studio mic.
+- Export MP3 or WAV at podcast or YouTube loudness, or one file per track. Markers copy out as YouTube chapters.
+- Edits never change your recordings, and undo goes back 200 steps. Recordings save as they happen, so a crash doesn't
+  lose them.
+
+| Key | Does |
+|---|---|
+| Space | Play or stop |
+| R | Record |
+| S | Split |
+| Delete, Shift+Delete | Remove and leave a gap, or close it |
+| M | Marker |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+scroll, Shift+scroll | Zoom, move |
+
+Projects are in `Music\OpenVB\Projects`.
 
 ## AI tools
 
@@ -143,7 +172,8 @@ from Linux. The installer is the same program: rename
 
 ## License
 
-MIT. The extra noise models are described in `assets/noise/README.txt`. The font, IBM Plex Sans
+MIT. The extra noise models are described in `assets/noise/README.txt`. MP3 files are made with [LAME](https://lame.sourceforge.io)
+(LGPL). The font, IBM Plex Sans
 Condensed, is under the SIL Open Font License.
 
 OpenVB is an independent project. It isn't made by or connected to VB-Audio, and shares no code with

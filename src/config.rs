@@ -96,13 +96,14 @@ pub enum Part {
     Wiring,
     Mic,
     Tools,
+    Editor,
     /// Details of one source. Only while someone is using it.
     Tune,
 }
 
 impl Part {
     /// Everything that can be switched on from the Layout menu.
-    pub const ALL: [Part; 9] = [Part::Inputs, Part::Audio, Part::Outputs, Part::Mic, Part::Eq, Part::Tools, Part::Playing, Part::Programs, Part::Wiring];
+    pub const ALL: [Part; 10] = [Part::Inputs, Part::Audio, Part::Outputs, Part::Mic, Part::Eq, Part::Tools, Part::Playing, Part::Programs, Part::Wiring, Part::Editor];
 
     /// Panels of channels can each have their own look.
     pub fn group(self) -> Option<usize> {
@@ -120,6 +121,7 @@ impl Part {
             Part::Wiring => "Wire map",
             Part::Mic => "Studio mic",
             Part::Tools => "AI tools",
+            Part::Editor => "Editor",
             Part::Tune => "Fine-tune",
         }
     }
@@ -154,6 +156,8 @@ pub struct Config {
     pub eqs: Vec<EqPreset>,
     /// Where the panels are, and arrangements the user saved.
     pub dock: String,
+    /// The panels to go back to after the editor.
+    pub dock_before: String,
     pub layouts: Vec<(String, String)>,
     pub locked: bool,
     /// A look for just the Inputs, Audio or Outputs panel.
@@ -195,6 +199,7 @@ impl Default for Config {
             looks: vec![],
             eqs: vec![],
             dock: String::new(),
+            dock_before: String::new(),
             layouts: vec![],
             locked: false,
             part_looks: [None; 3],
@@ -337,6 +342,7 @@ impl Config {
         c.no_updates = self.no_updates;
         (c.greeted, c.map, c.eqs) = (true, self.map.clone(), self.eqs.clone());
         (c.dock, c.layouts, c.locked) = (self.dock.clone(), self.layouts.clone(), self.locked);
+        c.dock_before = self.dock_before.clone();
         (c.part_looks, c.window) = (self.part_looks, self.window);
         Some(c)
     }

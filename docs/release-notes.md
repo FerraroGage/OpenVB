@@ -1,4 +1,4 @@
-A **+** beside the tabs of every panel, so you can add or move a panel right where you want it.
+OpenVB can now record and edit. Press **Editor** at the top.
 
 **To install:** download the setup file below and run it. It doesn't need an admin password. Windows may warn that the publisher is unknown, because the file isn't signed. If you'd rather not install, use the zip.
 
@@ -6,8 +6,12 @@ A **+** beside the tabs of every panel, so you can add or move a panel right whe
 
 New since 0.6.0:
 
-- Press + beside any tabs to add a closed panel there, or bring over one that's open somewhere else
-- Two mics with the same name now show who made them, so you can tell which is which
+- Editor: record several sources on their own tracks, then split, cut, trim, fade, copy and undo
+- Templates for podcasts, voice-overs, gameplay and singing, and you can save your own
+- Shorten pauses, Match loudness and Bleep buttons, and music that gets quieter while someone talks
+- Export to MP3 or WAV at podcast or YouTube loudness
+- A **+** beside the tabs of every panel adds or moves a panel there
+- Two mics with the same name now show who made them
 
 What's in OpenVB:
 
@@ -16,6 +20,7 @@ What's in OpenVB:
 - Limiter, reverb and echo on each source, and a six-band EQ on every source and output
 - Center cut and karaoke, and a separate level from each source to each output
 - Mono, delay, reverb and echo on each output
+- A multitrack editor with MP3 and WAV export
 - WAV recording of any source or output
 - Sound files with play, pause, repeat and jump, and VBAN network streams
 - A wiring page that connects left and right separately

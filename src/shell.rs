@@ -148,6 +148,12 @@ mod os {
     pub fn open_sound() -> Option<PathBuf> {
         rfd::FileDialog::new().add_filter("Sound", &["wav", "mp3", "m4a", "aac", "flac", "ogg", "aiff", "aif", "mp4"]).pick_file()
     }
+    pub fn open_sounds() -> Vec<PathBuf> {
+        rfd::FileDialog::new().add_filter("Sound", &["wav", "mp3", "m4a", "aac", "flac", "ogg", "aiff", "aif", "mp4"]).pick_files().unwrap_or_default()
+    }
+    pub fn save_sound(name: &str, ext: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]).set_directory(crate::extra::recordings()).set_file_name(format!("{name}.{ext}")).save_file()
+    }
     pub fn open_model() -> Option<PathBuf> {
         rfd::FileDialog::new().add_filter("RNNoise model", &["rnn", "rnnn"]).pick_file()
     }
@@ -187,6 +193,12 @@ mod os {
     pub fn start_with_windows(_: bool) {}
     pub fn open_sound() -> Option<PathBuf> {
         None
+    }
+    pub fn open_sounds() -> Vec<PathBuf> {
+        std::env::var_os("OPENVB_PICK").map(PathBuf::from).into_iter().collect()
+    }
+    pub fn save_sound(name: &str, ext: &str) -> Option<PathBuf> {
+        Some(crate::extra::recordings().join(format!("{name}.{ext}")))
     }
     pub fn open_model() -> Option<PathBuf> {
         None

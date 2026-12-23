@@ -8,11 +8,12 @@ use egui_dock::{AllowedSplits, DockArea, DockState, NodeIndex, NodePath, TabView
 pub type Panels = DockState<Part>;
 
 /// Ready-made arrangements, by name.
-pub const LAYOUTS: [(&str, &str); 5] = [
+pub const LAYOUTS: [(&str, &str); 6] = [
     ("Studio", "Everything you need, all on one screen"),
     ("Mixer", "Just the faders, as big as they get"),
     ("Voice", "Your mic front and center"),
     ("Streaming", "Mic, music and levels at a glance"),
+    ("Recording", "Record and edit, with your mic at hand"),
     ("Wiring", "The wire map with your sources beside it"),
 ];
 
@@ -44,6 +45,13 @@ pub fn layout(name: &str) -> Panels {
             t.split_right(low, 0.55, vec![Programs, Eq]);
             let [_, audio] = t.split_right(top, 0.24, vec![Audio]);
             t.split_right(audio, 0.55, vec![Outputs]);
+        }
+        "Recording" => {
+            d = DockState::new(vec![Editor]);
+            let t = d.main_surface_mut();
+            let [_, low] = t.split_below(root, 0.64, vec![Mic, Tools]);
+            let [_, inputs] = t.split_right(low, 0.32, vec![Inputs]);
+            t.split_right(inputs, 0.32, vec![Audio, Outputs]);
         }
         "Wiring" => {
             d = DockState::new(vec![Wiring]);
@@ -281,6 +289,17 @@ impl Window {
         }
     }
 
+    /// Swap the whole window over to recording and editing, or back.
+    pub fn flip_editor(&mut self, on: bool) {
+        self.tune = None;
+        self.dock = if on {
+            read(&std::mem::take(&mut self.config.dock_before)).unwrap_or_else(|| layout("Studio"))
+        } else {
+            self.config.dock_before = write(&self.dock);
+            layout("Recording")
+        };
+    }
+
     pub fn is_open(&self, p: Part) -> bool {
         self.dock.find_tab(&p).is_some()
     }
@@ -299,6 +318,7 @@ impl Window {
         let friends: &[Part] = match p {
             Part::Tune => &[Part::Eq, Part::Mic, Part::Wiring],
             Part::Tools => &[Part::Mic, Part::Eq],
+            Part::Editor => &[Part::Eq, Part::Wiring, Part::Mic],
             Part::Eq | Part::Wiring => &[Part::Wiring, Part::Eq, Part::Playing, Part::Mic],
             Part::Playing | Part::Programs => &[Part::Programs, Part::Playing, Part::Eq],
             Part::Mic => &[Part::Tools, Part::Eq],
@@ -352,6 +372,7 @@ impl Window {
             }
             Part::Mic => self.mic_page(ui),
             Part::Tools => self.tools_page(ui),
+            Part::Editor => self.editor_page(ui),
             Part::Tune => self.tune_page(ui),
         }
     }

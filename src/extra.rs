@@ -22,6 +22,51 @@ fn short(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+type Heard<'a> = &'a mut dyn FnMut(u32, usize, &[[f32; 2]], f32) -> Result<(), String>;
+
+/// Read a whole sound file. `f` gets the rate, how many channels there were, the sound, and how far along it is.
+pub fn decode(path: &Path, f: impl FnMut(u32, usize, &[[f32; 2]], f32) -> Result<(), String>) -> Result<(), String> {
+    let mut f = f;
+    let f: Heard = &mut f;
+    let file = File::open(path).map_err(|_| "File not found".to_string())?;
+    let mut hint = Hint::new();
+    if let Some(e) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(e);
+    }
+    let bad = |_| "Can't read this kind of file".to_string();
+    let mut format = symphonia::default::get_probe()
+        .format(&hint, MediaSourceStream::new(Box::new(file), Default::default()), &FormatOptions { enable_gapless: true, ..Default::default() }, &MetadataOptions::default())
+        .map_err(bad)?
+        .format;
+    let track = format.tracks().iter().find(|t| t.codec_params.sample_rate.is_some()).ok_or("No sound in this file")?;
+    let (id, rate, total) = (track.id, track.codec_params.sample_rate.unwrap_or(48000), track.codec_params.n_frames.unwrap_or(0));
+    let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(bad)?;
+    let mut buf = vec![];
+    let mut done = 0u64;
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() != id {
+            continue;
+        }
+        let audio = match decoder.decode(&packet) {
+            Ok(a) => a,
+            Err(Error::DecodeError(_)) => continue,
+            Err(_) => break,
+        };
+        let spec = *audio.spec();
+        let ch = spec.channels.count().max(1);
+        let mut s = SampleBuffer::<f32>::new(audio.capacity() as u64, spec);
+        s.copy_interleaved_ref(audio);
+        buf.clear();
+        buf.extend(s.samples().chunks_exact(ch).map(|f| [f[0], *f.get(1).unwrap_or(&f[0])]));
+        done += buf.len() as u64;
+        f(rate, ch, &buf, (done as f32 / total.max(done) as f32).min(1.0))?;
+    }
+    if done == 0 {
+        return Err("No sound in this file".into());
+    }
+    Ok(())
+}
+
 /// Play an audio file, obeying the player buttons. Returns when it reaches the end.
 pub fn play_file(path: &str, patch: &Patch, stop: &Stop) -> Result<(), String> {
     let file = File::open(path).map_err(|_| "File not found".to_string())?;
@@ -240,7 +285,7 @@ fn next_file(name: &str) -> Result<(PathBuf, File), String> {
     Err("Can't create a file in the recordings folder".into())
 }
 
-fn wav_head(rate: u32, bytes: u32) -> [u8; 44] {
+pub fn wav_head(rate: u32, bytes: u32) -> [u8; 44] {
     let mut h = [0u8; 44];
     h[..4].copy_from_slice(b"RIFF");
     h[4..8].copy_from_slice(&(bytes + 36).to_le_bytes());

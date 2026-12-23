@@ -48,6 +48,7 @@ pub struct Window {
     pub layout_name: String,
     dock_saved: Instant,
     pub voice: crate::voice::State,
+    pub edit: crate::editor::State,
     /// A tool to switch on for a source once it's downloaded.
     pub when_ready: Option<(usize, usize)>,
     drawn: Instant,
@@ -162,6 +163,7 @@ impl Window {
             layout_name: String::new(),
             dock_saved: Instant::now(),
             voice: Default::default(),
+            edit: Default::default(),
             when_ready: None,
             drawn: Instant::now(),
             tune: None,
@@ -208,6 +210,10 @@ impl Window {
                     sh.strips.iter().for_each(|s| s.solo.store(false, Relaxed));
                 }
                 if !self.set.open {
+                    let on = self.is_open(Part::Editor);
+                    if toggle(ui, vec2(72.0, 26.0), "Editor", on, th().accent).on_hover_text(if on { "Back to the mixer" } else { "Record, cut and export audio" }).clicked() {
+                        self.flip_editor(on);
+                    }
                     self.layout_menu(ui);
                     self.preset_menu(ui);
                 }
@@ -1024,6 +1030,7 @@ fn channel(ui: &mut Ui, foot: f32, gain: &AtomicF32, m: &Meter, muted: bool) {
 
 impl eframe::App for Window {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.editor_tick(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.config.quit_on_close && self._tray.is_some() && !shell::QUIT.load(Relaxed) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.hiding = 1;
@@ -1143,6 +1150,7 @@ impl eframe::App for Window {
         self.config.dock = crate::dock::write(&self.dock);
         self.config.capture(&self.engine.shared);
         self.config.save();
+        self.close_editor();
         self.engine.stop();
     }
 }

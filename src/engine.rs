@@ -5,7 +5,7 @@ use crate::dsp::{self, Biquad, Fine, Limiter, Shape, StripDsp, Tone};
 use crate::fx::{Center, Cleaner, Delay, Denoise, Echo, Reverb};
 use crate::link::Link;
 use crate::resample::{Reader, Stats};
-use rtrb::Producer;
+use rtrb::{Consumer, Producer};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -439,6 +439,8 @@ pub struct Shared {
     pub media_on: AtomicBool,
     pub tools: Mutex<[crate::ai::State; crate::ai::TOOLS]>,
     pub take: Take,
+    /// Let the editor be heard.
+    pub deck_on: AtomicBool,
     /// Another mixer is running that would fight over the devices.
     pub other_mixer: AtomicBool,
     pub devices: Mutex<Devices>,
@@ -582,6 +584,7 @@ enum Plug {
     Record(usize, Option<Producer<[f32; 2]>>),
     Clean(usize, Box<nnnoiseless::DenoiseState<'static>>, Option<f32>),
     Ai(usize, Option<Box<crate::ai::Link>>),
+    Deck(Option<Consumer<[f32; 2]>>),
 }
 
 /// Handed to device threads so they can connect themselves to the mixer.
@@ -666,23 +669,23 @@ impl StripFx {
 }
 
 /// The six-band EQ, with the change counter it last acted on.
-struct Eq {
+pub struct Eq {
     bands: [Biquad; BANDS],
     on: [bool; BANDS],
     seen: u32,
 }
 
 impl Eq {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self { bands: Default::default(), on: [false; BANDS], seen: u32::MAX }
     }
-    fn load(&mut self, rate: f32, bands: &[Band; BANDS]) {
+    pub fn load(&mut self, rate: f32, bands: &[Band; BANDS]) {
         for (k, b) in bands.iter().enumerate() {
             self.bands[k].set(b.shape, rate, b.freq, b.q, b.gain);
             self.on[k] = b.on;
         }
     }
-    fn run(&mut self, buf: &mut [[f32; 2]]) {
+    pub fn run(&mut self, buf: &mut [[f32; 2]]) {
         for (f, _) in self.bands.iter_mut().zip(self.on).filter(|(_, on)| *on) {
             f.run(buf);
         }
@@ -709,7 +712,11 @@ pub struct Mixer {
     rate: u32,
     inputs: [Option<Box<Reader>>; STRIPS],
     aux: [Option<Producer<[f32; 2]>>; OUTS],
-    tape: [Option<Producer<[f32; 2]>>; TAPES],
+    /// Recordings to files, then recordings for the editor.
+    tape: [Option<Producer<[f32; 2]>>; TAPES * 2],
+    /// The editor playing its project.
+    deck: Option<Consumer<[f32; 2]>>,
+    deck_gain: f32,
     fx: [StripFx; STRIPS],
     out_fx: [OutFx; OUTS],
     dsp: [StripDsp; STRIPS],
@@ -732,6 +739,8 @@ impl Mixer {
             inputs: Default::default(),
             aux: Default::default(),
             tape: Default::default(),
+            deck: None,
+            deck_gain: 0.0,
             fx: std::array::from_fn(|_| StripFx::new(rate as f32)),
             out_fx: std::array::from_fn(|_| OutFx::new(rate as f32)),
             dsp: std::array::from_fn(|_| StripDsp::new(rate as f32)),
@@ -742,6 +751,11 @@ impl Mixer {
             buses: [[[0.0; 2]; BLOCK]; OUTS],
             chime: None,
         }
+    }
+
+    #[cfg(test)]
+    pub fn plug_deck(&mut self, d: Consumer<[f32; 2]>) {
+        self.deck = Some(d);
     }
 
     /// Match the sample rate of the first output, so the main path is never resampled twice.
@@ -774,6 +788,7 @@ impl Mixer {
                 Plug::Input(i, r) => Plug::Input(i, std::mem::replace(&mut self.inputs[i], r)),
                 Plug::Output(i, w) => Plug::Output(i, std::mem::replace(&mut self.aux[i], w)),
                 Plug::Record(i, w) => Plug::Record(i, std::mem::replace(&mut self.tape[i], w)),
+                Plug::Deck(d) => Plug::Deck(std::mem::replace(&mut self.deck, d)),
                 Plug::Ai(i, l) => Plug::Ai(i, std::mem::replace(&mut self.fx[i].ai, l)),
                 Plug::Clean(i, m, hum) => Plug::Clean(i, self.fx[i].denoise.swap(m, hum), hum),
             };
@@ -855,9 +870,11 @@ impl Mixer {
             if reverb > 0.0 {
                 fx.reverb.run(buf, reverb, fine.reverb_size, fine.reverb_tone);
             }
-            if let Some(w) = self.tape[OUTS + i].as_mut() {
-                for f in buf.iter() {
-                    let _ = w.push(*f);
+            for k in [OUTS + i, TAPES + OUTS + i] {
+                if let Some(w) = self.tape[k].as_mut() {
+                    for f in buf.iter() {
+                        let _ = w.push(*f);
+                    }
                 }
             }
             let g = level(p.gain_db.get());
@@ -922,9 +939,29 @@ impl Mixer {
             let pk = dsp::peak2(buf);
             p.meter[0].raise(pk[0]);
             p.meter[1].raise(pk[1]);
-            if let Some(w) = self.tape[o].as_mut() {
-                for f in buf.iter() {
-                    let _ = w.push(*f);
+            for k in [o, TAPES + o] {
+                if let Some(w) = self.tape[k].as_mut() {
+                    for f in buf.iter() {
+                        let _ = w.push(*f);
+                    }
+                }
+            }
+            // After the recording, so singing along to a project doesn't record it again.
+            if o == 0 {
+                if let Some(d) = self.deck.as_mut() {
+                    let goal = if shared.deck_on.load(Relaxed) { g } else { 0.0 };
+                    let mut play = [[0f32; 2]; BLOCK];
+                    for f in &mut play[..n] {
+                        *f = d.pop().unwrap_or_default();
+                    }
+                    dsp::ramp(&mut play[..n], self.deck_gain, goal);
+                    self.deck_gain = goal;
+                    let pk = dsp::peak2(&play[..n]);
+                    p.meter[0].raise(pk[0]);
+                    p.meter[1].raise(pk[1]);
+                    for (b, d) in buf.iter_mut().zip(&play) {
+                        *b = [(b[0] + d[0]).clamp(-1.0, 1.0), (b[1] + d[1]).clamp(-1.0, 1.0)];
+                    }
                 }
             }
             // Always running, so turning the delay up never plays old sound.
@@ -1140,6 +1177,32 @@ impl Engine {
             }
             Err(e) => *self.shared.message.lock().unwrap() = e,
         }
+    }
+
+    /// Stop every copy the editor asked for.
+    pub fn hush(&self) {
+        (TAPES..TAPES * 2).for_each(|k| drop(self.tx.send(Plug::Record(k, None))));
+    }
+
+    /// Copies of everything some recording points hear, for the editor.
+    pub fn tapper(&self) -> impl Fn(&[usize]) -> Vec<Consumer<[f32; 2]>> + Send + 'static {
+        let (tx, rate) = (self.tx.clone(), self.shared.rate.load(Relaxed) as usize);
+        move |points| {
+            points
+                .iter()
+                .map(|p| {
+                    let (w, r) = crate::resample::queue(rate * 4);
+                    let _ = tx.send(Plug::Record(TAPES + p, Some(w)));
+                    r
+                })
+                .collect()
+        }
+    }
+
+    /// A way to plug the editor's player in from its own thread.
+    pub fn deck(&self) -> impl Fn(Option<Consumer<[f32; 2]>>) + Send + 'static {
+        let tx = self.tx.clone();
+        move |d| drop(tx.send(Plug::Deck(d)))
     }
 
     /// Start or stop recording to a WAV file. Sources are numbered after the outputs.
