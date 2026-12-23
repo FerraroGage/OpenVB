@@ -168,6 +168,16 @@ pub struct StripParams {
     pub limit: AtomicF32,
     pub reverb: AtomicF32,
     pub echo: AtomicF32,
+    /// Softens sharp S sounds.
+    pub deess: AtomicF32,
+    /// Adds gentle overtones.
+    pub warm: AtomicF32,
+    /// Keeps talking at one loudness.
+    pub level: AtomicF32,
+    /// Open only for speech. Needs the smart gate tool.
+    pub smart: AtomicBool,
+    /// How sure the smart gate is that someone is talking.
+    pub talking: AtomicF32,
     /// 0 keeps the center, 1 cuts it, 2 cuts it but keeps the bass.
     pub center: AtomicU32,
     /// Extra level on the way to each output, in dB.
@@ -190,10 +200,25 @@ pub struct StripParams {
 impl StripParams {
     /// Back to a blank strip, so nothing hidden keeps affecting the mix.
     pub fn reset(&self) {
-        for v in [&self.gain_db, &self.low, &self.mid, &self.high, &self.gate, &self.comp, &self.pan, &self.denoise, &self.limit, &self.reverb, &self.echo] {
+        for v in [
+            &self.gain_db,
+            &self.low,
+            &self.mid,
+            &self.high,
+            &self.gate,
+            &self.comp,
+            &self.pan,
+            &self.denoise,
+            &self.limit,
+            &self.reverb,
+            &self.echo,
+            &self.deess,
+            &self.warm,
+            &self.level,
+        ] {
             v.set(0.0);
         }
-        for v in [&self.mono, &self.mute, &self.solo] {
+        for v in [&self.mono, &self.mute, &self.solo, &self.smart] {
             v.store(false, Relaxed);
         }
         self.wires.store(0, Relaxed);
@@ -291,6 +316,11 @@ impl Default for StripParams {
             limit: Default::default(),
             reverb: Default::default(),
             echo: Default::default(),
+            deess: Default::default(),
+            warm: Default::default(),
+            level: Default::default(),
+            smart: Default::default(),
+            talking: Default::default(),
             center: Default::default(),
             send_db: Default::default(),
             mono: Default::default(),
@@ -407,11 +437,87 @@ pub struct Shared {
     pub icons: Mutex<std::collections::HashMap<String, Option<Arc<crate::media::Art>>>>,
     /// Only look for playing media while someone is looking.
     pub media_on: AtomicBool,
+    pub tools: Mutex<[crate::ai::State; crate::ai::TOOLS]>,
+    pub take: Take,
     /// Another mixer is running that would fight over the devices.
     pub other_mixer: AtomicBool,
     pub devices: Mutex<Devices>,
     pub apps: Mutex<Vec<App>>,
     pub cmds: Mutex<Vec<Cmd>>,
+}
+
+/// Seconds of voice kept for tuning and for hearing yourself.
+pub const TAKE_SECS: usize = 12;
+
+/// A short recording of one mic. It plays back through that mic's own effects, over and over,
+/// so every change can be heard. While it plays, only the first output gets that source.
+pub struct Take {
+    /// 0 is idle, 1 recording, 2 playing.
+    pub state: AtomicU32,
+    pub strip: AtomicU32,
+    /// Skip the effects, to compare.
+    pub raw: AtomicBool,
+    pub at: AtomicU32,
+    pub len: AtomicU32,
+    sound: Box<[AtomicF32]>,
+}
+
+impl Default for Take {
+    fn default() -> Self {
+        let sound = (0..TAKE_SECS * 48_000).map(|_| AtomicF32::default()).collect();
+        Self { state: Default::default(), strip: Default::default(), raw: Default::default(), at: Default::default(), len: Default::default(), sound }
+    }
+}
+
+impl Take {
+    pub fn record(&self, strip: usize) {
+        self.state.store(0, Relaxed);
+        self.strip.store(strip as u32, Relaxed);
+        self.at.store(0, Relaxed);
+        self.len.store(0, Relaxed);
+        self.state.store(1, Relaxed);
+    }
+    pub fn play(&self) {
+        if self.len.load(Relaxed) > 0 {
+            self.at.store(0, Relaxed);
+            self.state.store(2, Relaxed);
+        }
+    }
+    pub fn stop(&self) {
+        self.state.store(0, Relaxed);
+    }
+    pub fn copy(&self) -> Vec<f32> {
+        self.sound[..self.len.load(Relaxed) as usize].iter().map(|v| v.get()).collect()
+    }
+    /// Runs on the audio thread. True while the recording stands in for the mic.
+    fn run(&self, strip: usize, buf: &mut [[f32; 2]]) -> bool {
+        let state = self.state.load(Relaxed);
+        if state == 0 || self.strip.load(Relaxed) as usize != strip {
+            return false;
+        }
+        let mut at = self.at.load(Relaxed) as usize;
+        if state == 1 {
+            for f in buf.iter() {
+                if let Some(s) = self.sound.get(at) {
+                    s.set((f[0] + f[1]) * 0.5);
+                    at += 1;
+                }
+            }
+            self.len.store(at as u32, Relaxed);
+            if at >= self.sound.len() {
+                self.state.store(0, Relaxed);
+            }
+        } else {
+            let len = (self.len.load(Relaxed) as usize).max(1);
+            for f in buf.iter_mut() {
+                let v = self.sound[at % len].get();
+                *f = [v, v];
+                at = (at + 1) % len;
+            }
+        }
+        self.at.store(at as u32, Relaxed);
+        state == 2
+    }
 }
 
 pub const SCOPE: usize = 4096;
@@ -475,6 +581,7 @@ enum Plug {
     Output(usize, Option<Producer<[f32; 2]>>),
     Record(usize, Option<Producer<[f32; 2]>>),
     Clean(usize, Box<nnnoiseless::DenoiseState<'static>>, Option<f32>),
+    Ai(usize, Option<Box<crate::ai::Link>>),
 }
 
 /// Handed to device threads so they can connect themselves to the mixer.
@@ -537,11 +644,24 @@ struct StripFx {
     limit: Limiter,
     eq: Eq,
     center: Center,
+    ai: Option<Box<crate::ai::Link>>,
+    deess: dsp::DeEss,
+    level: dsp::AutoLevel,
 }
 
 impl StripFx {
     fn new(rate: f32) -> Self {
-        Self { denoise: Denoise::new(rate), reverb: Reverb::new(rate), echo: Echo::new(rate), limit: Limiter::new(rate), eq: Eq::new(), center: Center::default() }
+        Self {
+            denoise: Denoise::new(rate),
+            reverb: Reverb::new(rate),
+            echo: Echo::new(rate),
+            limit: Limiter::new(rate),
+            eq: Eq::new(),
+            center: Center::default(),
+            ai: None,
+            deess: Default::default(),
+            level: Default::default(),
+        }
     }
 }
 
@@ -638,6 +758,7 @@ impl Mixer {
                 let old = std::mem::replace(fx, StripFx::new(rate as f32));
                 fx.denoise = old.denoise;
                 fx.denoise.set_rate(rate as f32);
+                fx.ai = old.ai;
             }
             self.out_fx = std::array::from_fn(|_| OutFx::new(rate as f32));
         }
@@ -653,6 +774,7 @@ impl Mixer {
                 Plug::Input(i, r) => Plug::Input(i, std::mem::replace(&mut self.inputs[i], r)),
                 Plug::Output(i, w) => Plug::Output(i, std::mem::replace(&mut self.aux[i], w)),
                 Plug::Record(i, w) => Plug::Record(i, std::mem::replace(&mut self.tape[i], w)),
+                Plug::Ai(i, l) => Plug::Ai(i, std::mem::replace(&mut self.fx[i].ai, l)),
                 Plug::Clean(i, m, hum) => Plug::Clean(i, self.fx[i].denoise.swap(m, hum), hum),
             };
             let _ = self.trash.send(old);
@@ -685,13 +807,19 @@ impl Mixer {
             let buf = &mut tmp[..n];
             rd.pull(buf);
             let fx = &mut self.fx[i];
+            let rehearsing = shared.take.run(i, buf);
+            let plain = rehearsing && shared.take.raw.load(Relaxed);
+            let before = tmp;
+            let buf = &mut tmp[..n];
             match p.center.load(Relaxed) {
                 0 => {}
                 c => fx.center.run(buf, self.rate as f32, c == 2),
             }
             let clean = p.denoise.get();
-            if clean > 0.0 {
-                fx.denoise.run(buf, clean);
+            match &mut fx.ai {
+                Some(ai) => ai.run(buf),
+                None if clean > 0.0 => fx.denoise.run(buf, clean),
+                None => {}
             }
             self.dsp[i].run(
                 buf,
@@ -707,6 +835,16 @@ impl Mixer {
             }
             if skip != i + 1 {
                 fx.eq.run(buf);
+            }
+            let (deess, warm, even) = (p.deess.get(), p.warm.get(), p.level.get());
+            if deess > 0.0 {
+                fx.deess.run(buf, self.rate as f32, deess);
+            }
+            if even > 0.0 {
+                fx.level.run(buf, self.rate as f32, even);
+            }
+            if warm > 0.0 {
+                dsp::warm(buf, warm);
             }
             shared.scope.feed(i, buf);
             let fine = self.dsp[i].fine;
@@ -728,6 +866,9 @@ impl Mixer {
             if limit > 0.0 {
                 fx.limit.run(buf, dsp::db(-40.0 * limit));
             }
+            if plain {
+                buf.copy_from_slice(&before[..n]);
+            }
             let pk = dsp::peak2(buf);
             p.meter[0].raise(pk[0]);
             p.meter[1].raise(pk[1]);
@@ -735,6 +876,12 @@ impl Mixer {
             let (wires, blocked) = (p.wires.load(Relaxed), p.blocked.load(Relaxed));
             for o in 0..OUTS {
                 let live = on && blocked >> o & 1 == 0;
+                // Rehearsing is for your ears only.
+                let (live, wires) = match (rehearsing, o) {
+                    (true, 0) => (true, STRAIGHT),
+                    (true, _) => (false, wires),
+                    _ => (live, wires),
+                };
                 let lv = if live && wires >> (o * 4) & 15 != 0 { level(p.send_db[o].get()) } else { 0.0 };
                 let g = std::array::from_fn(|k| if wires >> (o * 4 + k) & 1 == 1 { lv } else { 0.0 });
                 dsp::add_wired(&mut self.buses[o][..n], buf, self.sends[i][o], g);
@@ -973,6 +1120,20 @@ impl Engine {
     /// Load the noise model a strip asks for. Runs on the caller's thread, then hands it over.
     pub fn load_cleaner(&self, i: usize) {
         let want = self.shared.strips[i].cleaner.lock().unwrap().clone();
+        let sh = &self.shared;
+        let clean = want == Cleaner::Studio && crate::ai::usable(sh, crate::ai::VOICE);
+        let smart = sh.strips[i].smart.load(Relaxed) && crate::ai::usable(sh, crate::ai::GATE);
+        // Loading takes a moment, so do it away from the window.
+        let (tx, owner) = (self.tx.clone(), sh.clone());
+        std::thread::spawn(move || {
+            let link = if clean || smart { crate::ai::start(&owner, i, clean, smart) } else { Err(String::new()) };
+            if let Err(e) = &link {
+                if !e.is_empty() {
+                    *owner.message.lock().unwrap() = e.clone();
+                }
+            }
+            let _ = tx.send(Plug::Ai(i, link.ok()));
+        });
         match want.build() {
             Ok(m) => {
                 let _ = self.tx.send(Plug::Clean(i, m, want.hum()));

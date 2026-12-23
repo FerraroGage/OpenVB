@@ -57,7 +57,7 @@ pub fn run(job: Job) -> eframe::Result {
     if std::env::args().any(|a| a == "--silent") {
         // An update keeps things as they are: no new desktop shortcut if it was thrown away.
         let update = std::env::args().any(|a| a == "--reopen");
-        let ok = work(job, Options { desktop: !update, startup: false, settings: false }, &|_, _| {}).is_ok();
+        let ok = work(job, Options { desktop: !update, startup: !update, settings: false }, &|_, _| {}).is_ok();
         if update {
             os::open();
         }
@@ -97,7 +97,7 @@ impl Setup {
         theme::apply(&cc.egui_ctx, theme, theme::BLUE);
         Self {
             job,
-            options: Options { desktop: true, startup: false, settings: false },
+            options: Options { desktop: true, startup: true, settings: false },
             config,
             theme,
             logo: frame::logo(&cc.egui_ctx),

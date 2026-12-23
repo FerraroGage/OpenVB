@@ -694,118 +694,100 @@ impl Window {
     }
 
     /// Everything adjustable about one source that the knobs don't cover.
-    pub fn tune_window(&mut self, ctx: &egui::Context) {
+    pub fn tune_page(&mut self, ui: &mut Ui) {
         let Some(i) = self.tune else { return };
         let sh = self.engine.shared.clone();
         let p = &sh.strips[i];
-        let mut open = true;
         let (mut f, mut clean) = (*p.fine.lock().unwrap(), p.cleaner.lock().unwrap().clone());
         let before = f;
-        let title = format!("Fine-tune {}", short_source(&sh.in_slots[i].get()));
-        let b = egui::ViewportBuilder::default()
-            .with_title(format!("{title} - OpenVB"))
-            .with_icon(self.badge.clone())
-            .with_decorations(false)
-            .with_inner_size([600.0, 580.0])
-            .with_min_inner_size([520.0, 300.0]);
-        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("tune"), b, |ui, _| {
-            crate::panes::window_bar(ui, &title, |_| {});
-            crate::frame::edges(ui.ctx());
-            open = !ui.ctx().input(|i| i.viewport().close_requested());
-            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(th().bg).inner_margin(14.0)).show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    let small = |ui: &mut Ui, name: &str, v: &mut f32, lo: f32, hi: f32, unit: &str| {
-                        ui.label(egui::RichText::new(name).color(th().dim));
-                        ui.add(egui::DragValue::new(v).range(lo..=hi).speed((hi - lo) / 300.0).suffix(unit).max_decimals(if hi > 20.0 { 0 } else { 2 }));
-                    };
-                    let percent = |ui: &mut Ui, name: &str, a: &AtomicF32| {
-                        let mut v = a.get() * 100.0;
-                        ui.label(egui::RichText::new(name).color(th().dim));
-                        ui.add(egui::DragValue::new(&mut v).range(0.0..=100.0).speed(0.5).suffix("%").max_decimals(0));
-                        a.set(v / 100.0);
-                    };
-                    section(ui, "Noise removal");
-                    ui.horizontal(|ui| {
-                        percent(ui, "Amount", &p.denoise);
-                        let name = match &clean {
-                            Cleaner::File(p) => std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                            c => Cleaner::ALL.iter().find(|a| a.0 == *c).map(|a| a.1.to_string()).unwrap_or_default(),
-                        };
-                        egui::ComboBox::from_id_salt("model").width(190.0).height(360.0).selected_text(name).show_ui(ui, |ui| {
-                            for (c, n, about) in Cleaner::ALL {
-                                if ui.selectable_label(clean == c, n).on_hover_text(about).clicked() {
-                                    clean = c;
-                                }
-                            }
-                            if ui.selectable_label(matches!(clean, Cleaner::File(_)), "Your own model").on_hover_text("An RNNoise model file, .rnn or .rnnn").clicked() {
-                                if let Some(p) = shell::open_model() {
-                                    clean = Cleaner::File(p.display().to_string());
-                                }
-                            }
-                        });
-                    });
-                    if let Some(a) = Cleaner::ALL.iter().find(|a| a.0 == clean) {
-                        ui.label(egui::RichText::new(a.2).color(th().dim).size(13.0));
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let small = |ui: &mut Ui, name: &str, v: &mut f32, lo: f32, hi: f32, unit: &str| {
+                ui.label(egui::RichText::new(name).color(th().dim));
+                ui.add(egui::DragValue::new(v).range(lo..=hi).speed((hi - lo) / 300.0).suffix(unit).max_decimals(if hi > 20.0 { 0 } else { 2 }));
+            };
+            let percent = |ui: &mut Ui, name: &str, a: &AtomicF32| {
+                let mut v = a.get() * 100.0;
+                ui.label(egui::RichText::new(name).color(th().dim));
+                ui.add(egui::DragValue::new(&mut v).range(0.0..=100.0).speed(0.5).suffix("%").max_decimals(0));
+                a.set(v / 100.0);
+            };
+            section(ui, "Noise removal");
+            ui.horizontal_wrapped(|ui| {
+                percent(ui, "Amount", &p.denoise);
+                let name = match &clean {
+                    Cleaner::File(p) => std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                    c => Cleaner::ALL.iter().find(|a| a.0 == *c).map(|a| a.1.to_string()).unwrap_or_default(),
+                };
+                egui::ComboBox::from_id_salt("model").width(190.0).height(360.0).selected_text(name).show_ui(ui, |ui| {
+                    for (c, n, about) in Cleaner::ALL {
+                        if ui.selectable_label(clean == c, n).on_hover_text(about).clicked() {
+                            clean = c;
+                        }
                     }
-                    section(ui, "Gate");
-                    ui.horizontal(|ui| {
-                        percent(ui, "Amount", &p.gate);
-                        small(ui, "Stay open", &mut f.gate_hold, 0.0, 1000.0, " ms");
-                        small(ui, "Close over", &mut f.gate_close, 5.0, 500.0, " ms");
-                    });
-                    section(ui, "Even out");
-                    ui.horizontal(|ui| {
-                        percent(ui, "Amount", &p.comp);
-                        small(ui, "Strength", &mut f.even_ratio, 1.0, 20.0, " to 1");
-                        small(ui, "React", &mut f.even_attack, 0.1, 100.0, " ms");
-                        small(ui, "Let go", &mut f.even_release, 10.0, 1000.0, " ms");
-                    });
-                    section(ui, "Center of the stereo");
-                    ui.horizontal(|ui| {
-                        for (k, n, tip) in [
-                            (0, "Keep", "No change"),
-                            (1, "Cut", "Removes whatever is dead center, usually the singer or announcer"),
-                            (2, "Karaoke", "Cuts the center but keeps the bass and drums"),
-                        ] {
-                            if toggle(ui, vec2(92.0, 26.0), n, p.center.load(Relaxed) == k, th().accent).on_hover_text(tip).clicked() {
-                                p.center.store(k, Relaxed);
-                            }
+                    if ui.selectable_label(matches!(clean, Cleaner::File(_)), "Your own model").on_hover_text("An RNNoise model file, .rnn or .rnnn").clicked() {
+                        if let Some(p) = shell::open_model() {
+                            clean = Cleaner::File(p.display().to_string());
                         }
-                    });
-                    section(ui, "Level to each output");
-                    ui.horizontal_wrapped(|ui| {
-                        for o in self.outputs() {
-                            let mut v = p.send_db[o].get();
-                            ui.label(egui::RichText::new(&self.config.outs[o].name).color(th().dim));
-                            ui.add_enabled(p.goes_to(o), egui::DragValue::new(&mut v).range(-60.0..=12.0).speed(0.1).suffix(" dB").max_decimals(1));
-                            p.send_db[o].set(v);
-                        }
-                    });
-                    section(ui, "Reverb and echo");
-                    ui.horizontal(|ui| {
-                        percent(ui, "Reverb", &p.reverb);
-                        small(ui, "Size", &mut f.reverb_size, 0.0, 1.0, "");
-                        small(ui, "Brightness", &mut f.reverb_tone, 0.0, 1.0, "");
-                    });
-                    ui.horizontal(|ui| {
-                        percent(ui, "Echo", &p.echo);
-                        small(ui, "Gap", &mut f.echo_ms, 20.0, 1000.0, " ms");
-                        small(ui, "Repeats", &mut f.echo_repeat, 0.0, 0.9, "");
-                    });
-                    ui.add_space(8.0);
-                    if ui.button("Reset fine-tuning").clicked() {
-                        (f, clean) = (Fine::default(), Cleaner::default());
                     }
                 });
             });
+            if let Some(a) = Cleaner::ALL.iter().find(|a| a.0 == clean) {
+                ui.label(egui::RichText::new(a.2).color(th().dim).size(13.0));
+            }
+            section(ui, "Gate");
+            ui.horizontal_wrapped(|ui| {
+                percent(ui, "Amount", &p.gate);
+                small(ui, "Stay open", &mut f.gate_hold, 0.0, 1000.0, " ms");
+                small(ui, "Close over", &mut f.gate_close, 5.0, 500.0, " ms");
+            });
+            section(ui, "Even out");
+            ui.horizontal_wrapped(|ui| {
+                percent(ui, "Amount", &p.comp);
+                small(ui, "Strength", &mut f.even_ratio, 1.0, 20.0, " to 1");
+                small(ui, "React", &mut f.even_attack, 0.1, 100.0, " ms");
+                small(ui, "Let go", &mut f.even_release, 10.0, 1000.0, " ms");
+            });
+            section(ui, "Center of the stereo");
+            ui.horizontal(|ui| {
+                for (k, n, tip) in [
+                    (0, "Keep", "No change"),
+                    (1, "Cut", "Removes whatever is dead center, usually the singer or announcer"),
+                    (2, "Karaoke", "Cuts the center but keeps the bass and drums"),
+                ] {
+                    if toggle(ui, vec2(92.0, 26.0), n, p.center.load(Relaxed) == k, th().accent).on_hover_text(tip).clicked() {
+                        p.center.store(k, Relaxed);
+                    }
+                }
+            });
+            section(ui, "Level to each output");
+            ui.horizontal_wrapped(|ui| {
+                for o in self.outputs() {
+                    let mut v = p.send_db[o].get();
+                    ui.label(egui::RichText::new(&self.config.outs[o].name).color(th().dim));
+                    ui.add_enabled(p.goes_to(o), egui::DragValue::new(&mut v).range(-60.0..=12.0).speed(0.1).suffix(" dB").max_decimals(1));
+                    p.send_db[o].set(v);
+                }
+            });
+            section(ui, "Reverb and echo");
+            ui.horizontal_wrapped(|ui| {
+                percent(ui, "Reverb", &p.reverb);
+                small(ui, "Size", &mut f.reverb_size, 0.0, 1.0, "");
+                small(ui, "Brightness", &mut f.reverb_tone, 0.0, 1.0, "");
+            });
+            ui.horizontal_wrapped(|ui| {
+                percent(ui, "Echo", &p.echo);
+                small(ui, "Gap", &mut f.echo_ms, 20.0, 1000.0, " ms");
+                small(ui, "Repeats", &mut f.echo_repeat, 0.0, 0.9, "");
+            });
+            ui.add_space(8.0);
+            if ui.button("Reset fine-tuning").clicked() {
+                (f, clean) = (Fine::default(), Cleaner::default());
+            }
         });
         if f != before {
             *p.fine.lock().unwrap() = f;
             p.fine_gen.fetch_add(1, Relaxed);
         }
         *p.cleaner.lock().unwrap() = clean;
-        if !open {
-            self.tune = None;
-        }
     }
 }

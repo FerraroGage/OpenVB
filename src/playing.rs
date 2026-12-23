@@ -158,7 +158,7 @@ impl Window {
         let sh = self.engine.shared.clone();
         let ask = |a: Ask| sh.media_asks.lock().unwrap().push(a);
         let app = owner(&m.id, apps).cloned();
-        egui::Frame::NONE.fill(th().panel).corner_radius(crate::theme::PANEL).inner_margin(12.0).show(ui, |ui| {
+        egui::Frame::NONE.fill(th().bg).corner_radius(crate::theme::PANEL).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
@@ -212,7 +212,7 @@ impl Window {
     fn file_card(&mut self, ui: &mut Ui, i: usize) {
         let sh = self.engine.shared.clone();
         let p = &sh.players[i];
-        egui::Frame::NONE.fill(th().panel).corner_radius(crate::theme::PANEL).inner_margin(12.0).show(ui, |ui| {
+        egui::Frame::NONE.fill(th().bg).corner_radius(crate::theme::PANEL).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(egui::Label::new(egui::RichText::new(short_source(&sh.in_slots[i].get())).font(bold(16.0))).truncate());
             ui.horizontal(|ui| {

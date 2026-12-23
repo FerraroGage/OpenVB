@@ -1,9 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod ai;
 #[cfg_attr(windows, path = "backend_win.rs")]
 #[cfg_attr(not(windows), path = "backend_sim.rs")]
 mod backend;
 mod config;
 mod console;
+mod dock;
 mod dsp;
 mod engine;
 mod eq;
@@ -13,7 +15,6 @@ mod fx;
 mod icons;
 mod link;
 mod media;
-mod panes;
 mod playing;
 mod resample;
 mod settings;
@@ -22,6 +23,7 @@ mod shell;
 mod theme;
 mod ui;
 mod update;
+mod voice;
 mod welcome;
 mod wiring;
 
@@ -38,7 +40,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let config = config::Config::load();
-    let (size, min) = ui::window_size(&config, false, &panes::docked(&config));
+    let (size, min) = ui::window_size(&config);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap())
@@ -47,8 +49,6 @@ fn main() -> eframe::Result {
             .with_decorations(false)
             .with_inner_size(size)
             .with_min_inner_size(min),
-        // Several windows would each wait their turn for the screen. The app paces itself instead.
-        glow_options: eframe::egui_glow::GlowConfiguration { vsync: false, ..Default::default() },
         ..Default::default()
     };
     eframe::run_native("OpenVB", options, Box::new(|cc| Ok(Box::new(ui::Window::new(cc)))))

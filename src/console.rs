@@ -310,12 +310,12 @@ impl Window {
         self.eq_mute(ui, STRIPS + o, 30.0, key);
     }
 
-    pub fn compact(&mut self, ui: &mut Ui, parts: &[Part]) {
+    pub fn compact(&mut self, ui: &mut Ui, show: Part) {
         let sh = self.engine.shared.clone();
         let devices = sh.devices.lock().unwrap().clone();
         let outs = self.outputs();
         for (part, ins) in [(Part::Inputs, self.group(false)), (Part::Audio, self.group(true))] {
-            if !parts.contains(&part) {
+            if show != part {
                 continue;
             }
             if row_head(ui, part.name(), self.sources().len() < STRIPS) {
@@ -326,7 +326,7 @@ impl Window {
                 ui.horizontal(|ui| {
                     ui.allocate_ui(vec2(160.0, 28.0), |ui| self.source_head(ui, i));
                     let rest = outs.len() as f32 * 62.0 + 58.0 + 46.0;
-                    level_row(ui, ui.available_width() - rest, &p.gain_db, &self.strip_meter[i], p.mute.load(Relaxed));
+                    level_row(ui, (ui.available_width() - rest).max(90.0), &p.gain_db, &self.strip_meter[i], p.mute.load(Relaxed));
                     for &o in &outs {
                         self.route(ui, i, o, vec2(56.0, 26.0), toggle);
                     }
@@ -339,7 +339,7 @@ impl Window {
                 });
             }
         }
-        if !parts.contains(&Part::Outputs) {
+        if show != Part::Outputs {
             return;
         }
         if row_head(ui, "Outputs", self.outputs().len() < OUTS) {
@@ -350,7 +350,7 @@ impl Window {
             ui.horizontal(|ui| {
                 ui.allocate_ui(vec2(74.0, 26.0), |ui| name_box(ui, &mut self.config.outs[o].name));
                 ui.allocate_ui(vec2(170.0, 28.0), |ui| self.output_menu(ui, o, &devices));
-                level_row(ui, ui.available_width() - 58.0 - 46.0, &p.gain_db, &self.out_meter[o], p.mute.load(Relaxed));
+                level_row(ui, (ui.available_width() - 58.0 - 46.0).max(90.0), &p.gain_db, &self.out_meter[o], p.mute.load(Relaxed));
                 if toggle(ui, vec2(40.0, 26.0), "EQ", self.has_eq(STRIPS + o), th().accent).clicked() {
                     self.open_eq(STRIPS + o);
                 }
@@ -367,7 +367,7 @@ fn row_head(ui: &mut Ui, name: &str, more: bool) -> bool {
     let mut add = false;
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 40.0, 24.0), Sense::hover());
-        crate::panes::group_head(ui, r, name);
+        crate::dock::group_head(ui, r, name);
         add = more && toggle(ui, vec2(32.0, 22.0), "+", false, th().accent).on_hover_text(format!("Add to {}", name.to_lowercase())).clicked();
     });
     add

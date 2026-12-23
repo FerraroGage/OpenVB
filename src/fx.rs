@@ -17,12 +17,15 @@ pub enum Cleaner {
     MicAny,
     Hum60,
     Hum50,
+    /// The downloaded AI tool. Until it's there, the built-in one stands in.
+    Studio,
     /// A model file of the user's own.
     File(String),
 }
 
 impl Cleaner {
-    pub const ALL: [(Cleaner, &'static str, &'static str); 8] = [
+    pub const ALL: [(Cleaner, &'static str, &'static str); 9] = [
+        (Cleaner::Studio, "Studio AI", "The best one. Get it once from AI tools"),
         (Cleaner::Standard, "Speech", "The all-rounder. Keeps talking, removes the rest"),
         (Cleaner::Laughter, "Speech and laughter", "Lets laughs, shouts and singing through"),
         (Cleaner::Everything, "Any sound", "Gentle. Keeps instruments and effects too"),
@@ -45,7 +48,7 @@ impl Cleaner {
     /// Load the model. Slow enough that it must not happen on the audio thread.
     pub fn build(&self) -> Result<Box<DenoiseState<'static>>, String> {
         let bytes: &'static [u8] = match self {
-            Cleaner::Standard | Cleaner::Hum60 | Cleaner::Hum50 => return Ok(DenoiseState::new()),
+            Cleaner::Standard | Cleaner::Studio | Cleaner::Hum60 | Cleaner::Hum50 => return Ok(DenoiseState::new()),
             Cleaner::Laughter => include_bytes!("../assets/noise/lq.rnn"),
             Cleaner::Everything => include_bytes!("../assets/noise/mp.rnn"),
             Cleaner::MicSpeech => include_bytes!("../assets/noise/sh.rnn"),

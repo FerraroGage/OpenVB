@@ -108,6 +108,83 @@ pub fn add_wired(out: &mut [[f32; 2]], src: &[[f32; 2]], from: [f32; 4], to: [f3
     }
 }
 
+/// Turns down only the sharp part of S and T sounds, only while they happen.
+#[derive(Clone, Copy, Default)]
+pub struct DeEss {
+    split: Biquad,
+    shelf: Biquad,
+    rate: f32,
+    high: f32,
+    all: f32,
+    /// In dB.
+    gain: f32,
+}
+
+impl DeEss {
+    pub fn run(&mut self, buf: &mut [[f32; 2]], rate: f32, amount: f32) {
+        if rate != self.rate {
+            *self = Self { rate, ..Default::default() };
+            self.split.set(Shape::LowCut, rate, 5200.0, 0.7, 0.0);
+        }
+        for c in buf.chunks_mut(SUB) {
+            let mut top = [[0f32; 2]; SUB];
+            top[..c.len()].copy_from_slice(c);
+            let top = &mut top[..c.len()];
+            self.split.run(top);
+            let power = |b: &[[f32; 2]]| b.iter().map(|f| f[0] * f[0] + f[1] * f[1]).sum::<f32>() / (b.len() * 2) as f32;
+            self.high += (power(top) - self.high) * 0.25;
+            self.all += (power(c) - self.all) * 0.25;
+            // In an S nearly everything is up high. In a vowel almost nothing is.
+            let share = self.high / (self.all + 1e-9);
+            let over = if self.all > 1e-7 { ((share - 0.12) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
+            let goal = -14.0 * amount * over;
+            self.gain += (goal - self.gain) * if goal < self.gain { 0.4 } else { 0.05 };
+            self.shelf.set(Shape::HighShelf, rate, 4800.0, 0.7, self.gain);
+            self.shelf.run(c);
+        }
+    }
+}
+
+/// Gentle overtones, like a tube preamp. Loudness stays about the same.
+pub fn warm(buf: &mut [[f32; 2]], amount: f32) {
+    let drive = 1.0 + 3.0 * amount;
+    // The small offset makes even overtones, the pleasant kind.
+    let lean = 0.06 * amount;
+    let rest = (lean * drive).tanh();
+    let scale = 1.0 / (drive * (1.0 - rest * rest));
+    for s in buf.iter_mut().flatten() {
+        let y = (((*s + lean) * drive).tanh() - rest) * scale;
+        *s += (y - *s) * (0.35 + 0.65 * amount);
+    }
+}
+
+/// Rides the volume so talking always lands at the same loudness.
+#[derive(Clone, Copy, Default)]
+pub struct AutoLevel {
+    power: f32,
+    /// In dB.
+    pub gain: f32,
+    seen: f32,
+}
+
+impl AutoLevel {
+    pub fn run(&mut self, buf: &mut [[f32; 2]], rate: f32, amount: f32) {
+        let secs = buf.len() as f32 / rate;
+        let p = buf.iter().map(|f| f[0] * f[0] + f[1] * f[1]).sum::<f32>() / (buf.len() * 2) as f32;
+        self.power += (p - self.power) * (secs / 0.25).min(1.0);
+        let now = 10.0 * (self.power + 1e-10).log10();
+        // Only listen to talking. Raising the volume in a pause would just raise the noise.
+        let from = self.gain;
+        if now > -48.0 {
+            self.seen = (self.seen + secs).min(1.0);
+            let goal = (-20.0 - now).clamp(-15.0, 15.0) * amount;
+            let speed = if goal < self.gain { 14.0 } else { 5.0 };
+            self.gain += (goal - self.gain).clamp(-speed * secs, speed * secs);
+        }
+        ramp(buf, db(from), db(self.gain));
+    }
+}
+
 /// Settings for one strip, copied out of the atomics once per block.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Tone {
@@ -346,6 +423,41 @@ mod tests {
         let quiet = run(c, sine(300.0, 0.03, 96000));
         assert!(loud / quiet < 12.0, "{}", loud / quiet);
     }
+    #[test]
+    fn deesser_tames_an_s_and_leaves_a_vowel() {
+        let run = |f: f32| {
+            let mut b = sine(f, 0.3, 48000);
+            DeEss::default().run(&mut b, 48000.0, 1.0);
+            20.0 * (peak(&b[24000..]) / 0.3).log10()
+        };
+        assert!(run(300.0).abs() < 0.3, "{}", run(300.0));
+        assert!(run(8000.0) < -8.0, "{}", run(8000.0));
+    }
+
+    #[test]
+    fn warmth_keeps_the_loudness_and_adds_overtones() {
+        for a in [0.2, 1.0] {
+            let mut b = sine(200.0, 0.2, 48000);
+            warm(&mut b, a);
+            let p = peak(&b);
+            assert!((0.12..0.26).contains(&p), "{p}");
+            assert!(b.iter().all(|f| f[0].is_finite()));
+        }
+    }
+
+    #[test]
+    fn auto_level_meets_in_the_middle_and_ignores_silence() {
+        let run = |amp: f32| {
+            let mut b = sine(200.0, amp, 48000 * 6);
+            let mut l = AutoLevel::default();
+            b.chunks_mut(256).for_each(|c| l.run(c, 48000.0, 1.0));
+            (20.0 * peak(&b[48000 * 5..]).log10(), l.gain)
+        };
+        let ((quiet, _), (loud, _)) = (run(0.04), run(0.6));
+        assert!((quiet - loud).abs() < 2.0, "{quiet} {loud}");
+        assert_eq!(run(0.001).1, 0.0);
+    }
+
     #[test]
     fn limiter_never_clips() {
         let mut b = sine(200.0, 4.0, 48000);

@@ -31,21 +31,26 @@ pub struct Window {
     /// Show the advanced controls in the window being drawn.
     pub adv: bool,
     pub app_peak: std::collections::HashMap<String, f32>,
-    fitted: Option<(usize, usize, Look, bool, bool, Vec<Part>)>,
     pub set: settings::State,
     pub welcome: crate::welcome::State,
     /// The theme on screen now, after following Windows.
     pub shown: crate::theme::Theme,
     pub logo: egui::TextureHandle,
     pub eq: crate::eq::State,
-    pub want_eq: bool,
-    /// Where each extra window opened, kept so it isn't moved again.
-    pub born: std::collections::HashMap<u32, (Option<[f32; 2]>, [f32; 2])>,
-    pub badge: egui::IconData,
+    pub dock: crate::dock::Panels,
+    /// A panel some button asked to see.
+    pub wanted: Option<Part>,
+    pub float: Option<Part>,
+    pub layout_name: String,
+    dock_saved: Instant,
+    pub voice: crate::voice::State,
+    /// A tool to switch on for a source once it's downloaded.
+    pub when_ready: Option<(usize, usize)>,
     drawn: Instant,
     /// Which source has its fine-tune window open.
     pub tune: Option<usize>,
-    cleaners: Vec<crate::fx::Cleaner>,
+    /// The noise removal each source is running, to notice when it should change.
+    cleaners: Vec<(crate::fx::Cleaner, bool, bool, bool)>,
     pub wiring: crate::wiring::State,
     net_host: String,
     net_name: String,
@@ -120,6 +125,8 @@ impl Window {
         shared.visible.store(true, Relaxed);
         let config = Config::load();
         config.apply(&shared);
+        crate::ai::look(&shared);
+        let dock = crate::dock::load(&config);
         crate::media::start(shared.clone());
         shared.no_updates.store(config.no_updates, Relaxed);
         crate::update::start(shared.clone());
@@ -138,18 +145,21 @@ impl Window {
             covers: Default::default(),
             adv: false,
             app_peak: Default::default(),
-            fitted: None,
             shown,
             logo: crate::frame::logo(&cc.egui_ctx),
             set: Default::default(),
             welcome: Default::default(),
             eq: Default::default(),
-            want_eq: false,
-            born: Default::default(),
-            badge: eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap(),
+            dock,
+            wanted: None,
+            float: None,
+            layout_name: String::new(),
+            dock_saved: Instant::now(),
+            voice: Default::default(),
+            when_ready: None,
             drawn: Instant::now(),
             tune: None,
-            cleaners: vec![Default::default(); STRIPS],
+            cleaners: vec![(Default::default(), false, false, false); STRIPS],
             wiring: Default::default(),
             net_host: String::new(),
             net_name: "Stream1".into(),
@@ -181,7 +191,7 @@ impl Window {
                 if toggle(ui, vec2(84.0, 26.0), if self.set.open { "Done" } else { "Settings" }, self.set.open, th().accent).clicked() {
                     self.set.open = !self.set.open;
                 }
-                let plain_view = self.set.open || self.config.look.small();
+                let plain_view = self.set.open || false;
                 if !plain_view
                     && toggle(ui, vec2(84.0, 26.0), "Advanced", self.config.advanced, th().accent)
                         .on_hover_text("Tone knobs, effects, solo, EQ, recording and stats")
@@ -192,7 +202,7 @@ impl Window {
                     sh.strips.iter().for_each(|s| s.solo.store(false, Relaxed));
                 }
                 if !self.set.open {
-                    self.windows_menu(ui);
+                    self.layout_menu(ui);
                     self.preset_menu(ui);
                 }
                 self.update_button(ui);
@@ -385,7 +395,7 @@ impl Window {
                 ui.close();
             }
             if src != Source::None && ui.button("Fine-tune this source").clicked() {
-                self.tune = Some(i);
+                self.open_tune(i);
                 ui.close();
             }
             let rec = sh.recording[OUTS + i].load(Relaxed);
@@ -621,75 +631,45 @@ impl Window {
         });
     }
 
-    /// The chosen groups of channels side by side, with programs along the bottom.
-    pub fn mixer(&mut self, ui: &mut Ui, parts: &[Part], look: Look, adv: bool) {
+    /// One group of channels side by side, filling its panel.
+    pub fn mixer(&mut self, ui: &mut Ui, part: Part, look: Look, adv: bool) {
         self.adv = adv;
-        let has = |p| parts.contains(&p);
-        let channels = parts.iter().any(|p| *p != Part::Programs);
-        if has(Part::Programs) {
-            if !channels {
-                return self.programs(ui);
-            }
-            egui::Panel::bottom("programs")
-                .exact_size(100.0)
-                .show_separator_line(false)
-                .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 0, right: 0, top: 8, bottom: 0 }))
-                .show(ui, |ui| self.programs(ui));
-        }
         if look == Look::Compact {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.compact(ui, parts));
+            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| self.compact(ui, part));
             return;
         }
-        // Each group: its name, its channels, and whether there's room for more.
-        let room = self.sources().len() < STRIPS;
-        let mut groups: Vec<(Part, Vec<usize>, bool)> = vec![];
-        if has(Part::Inputs) {
-            groups.push((Part::Inputs, self.group(false), room));
-        }
-        if has(Part::Audio) {
-            groups.push((Part::Audio, self.group(true), room));
-        }
-        if has(Part::Outputs) {
-            groups.push((Part::Outputs, self.outputs().into_iter().map(|o| STRIPS + o).collect(), self.outputs().len() < OUTS));
-        }
-        let n = groups.iter().map(|g| g.1.len()).sum::<usize>() as f32;
-        let adds = groups.iter().filter(|g| g.2).count() as f32 * (ADD + GAP);
-        let fixed = adds + (groups.len() as f32 - 1.0) * SPLIT + n * GAP - GAP;
+        let (list, more): (Vec<usize>, bool) = match part {
+            Part::Outputs => (self.outputs().into_iter().map(|o| STRIPS + o).collect(), self.outputs().len() < OUTS),
+            p => (self.group(p == Part::Audio), self.sources().len() < STRIPS),
+        };
+        let n = list.len() as f32;
+        let fixed = n * GAP + if more { ADD } else { -GAP };
         let (least, most) = column(look);
         let space = ui.available_size();
         let w = ((space.x - fixed) / n.max(1.0)).clamp(least, most);
-        egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
-            let (area, _) = ui.allocate_exact_size(vec2(space.x.max(fixed + n * w), space.y), Sense::hover());
-            let top = area.top() + HEAD;
-            let col = |x: f32, w: f32| Rect::from_min_max(pos2(x, top), pos2(x + w, area.bottom()));
-            let span = |g: &(Part, Vec<usize>, bool)| g.1.len() as f32 * (w + GAP) + if g.2 { ADD + GAP } else { 0.0 } - GAP;
+        // Too short a panel scrolls instead of squashing the controls.
+        let tall = match (look, adv) {
+            (_, true) => 520.0,
+            (Look::Slim, _) => 190.0,
+            _ => 215.0,
+        };
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+            let (area, _) = ui.allocate_exact_size(vec2(space.x.max(fixed + n * w), space.y.max(tall)), Sense::hover());
+            let col = |x: f32, w: f32| Rect::from_min_max(pos2(x, area.top()), pos2(x + w, area.bottom()));
             let mut x = area.left();
-            let last = groups.len() - 1;
-            for (k, g) in groups.iter().enumerate() {
-                let wide = span(g);
-                if k == last && k > 0 && g.0 == Part::Outputs {
-                    // Outputs sit against the right edge.
-                    x = x.max(area.right() - wide);
+            for c in list {
+                let r = col(x, w);
+                x += w + GAP;
+                ui.painter().rect_filled(r, 8.0, th().bg);
+                let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(c).max_rect(r.shrink(if look == Look::Slim { 7.0 } else { 9.0 })));
+                ui.set_clip_rect(r.intersect(ui.clip_rect()));
+                self.channel_view(&mut ui, c, look);
+            }
+            if more && add_tile(ui, col(x, ADD), &format!("Add to {}", part.name().to_lowercase())) {
+                match part {
+                    Part::Outputs => self.add_output(),
+                    p => self.add_source(p == Part::Audio),
                 }
-                crate::panes::group_head(ui, Rect::from_min_size(pos2(x, area.top()), vec2(wide, HEAD - 4.0)), g.0.name());
-                for &c in &g.1 {
-                    let r = col(x, w);
-                    x += w + GAP;
-                    ui.painter().rect_filled(r, crate::theme::PANEL, th().panel);
-                    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(c).max_rect(r.shrink(if look == Look::Slim { 7.0 } else { 9.0 })));
-                    ui.set_clip_rect(r.intersect(ui.clip_rect()));
-                    self.channel_view(&mut ui, c, look);
-                }
-                if g.2 {
-                    if add_tile(ui, col(x, ADD), &format!("Add to {}", g.0.name().to_lowercase())) {
-                        match g.0 {
-                            Part::Outputs => self.add_output(),
-                            p => self.add_source(p == Part::Audio),
-                        }
-                    }
-                    x += ADD + GAP;
-                }
-                x += SPLIT;
             }
         });
     }
@@ -715,43 +695,41 @@ impl Window {
         Default::default()
     }
 
-    fn programs(&mut self, ui: &mut Ui) {
+    pub fn programs(&mut self, ui: &mut Ui) {
         let sh = self.engine.shared.clone();
         let apps = self.apps.clone();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Programs").font(bold(14.0)).color(th().dim));
-            ui.add_space(6.0);
-            if toggle(ui, vec2(96.0, 22.0), "Now playing", self.is_out(Part::Playing), th().accent).on_hover_text("See, pause and skip what's playing").clicked() {
-                self.pop_out(ui.ctx(), Part::Playing);
-            }
-        });
         if apps.is_empty() {
             ui.label(egui::RichText::new("Volume sliders for each program appear here while it plays sound.").color(th().dim));
             return;
         }
-        egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                for a in &apps {
-                    let peak = self.app_peak.get(&a.exe).copied().unwrap_or(0.0);
-                    ui.push_id(&a.exe, |ui| {
-                        egui::Frame::NONE.fill(th().panel).corner_radius(8.0).inner_margin(8.0).show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(182.0);
-                                ui.horizontal(|ui| {
-                                    self.app_icon(ui, &a.exe, 22.0);
-                                    let (r, _) = ui.allocate_exact_size(vec2(90.0, 22.0), Sense::hover());
-                                    ui.painter().with_clip_rect(r).text(r.left_center(), Align2::LEFT_CENTER, nice(&a.exe), bold(14.0), th().text);
-                                    if toggle(ui, vec2(56.0, 22.0), "Mute", a.mute, th().hot).clicked() {
-                                        sh.cmds.lock().unwrap().push(Cmd::AppMute(a.exe.clone(), !a.mute));
-                                    }
+        let across = ((ui.available_width() + 8.0) / 190.0).floor().max(1.0);
+        let w = ((ui.available_width() + 8.0) / across - 8.0).min(300.0);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for row in apps.chunks(across as usize) {
+                ui.horizontal(|ui| {
+                    for a in row {
+                        let peak = self.app_peak.get(&a.exe).copied().unwrap_or(0.0);
+                        ui.push_id(&a.exe, |ui| {
+                            egui::Frame::NONE.fill(th().bg).corner_radius(8.0).inner_margin(8.0).show(ui, |ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(w - 16.0);
+                                    ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
+                                    ui.horizontal(|ui| {
+                                        self.app_icon(ui, &a.exe, 22.0);
+                                        let (r, _) = ui.allocate_exact_size(vec2((ui.available_width() - 60.0).max(20.0), 22.0), Sense::hover());
+                                        ui.painter().with_clip_rect(r).text(r.left_center(), Align2::LEFT_CENTER, nice(&a.exe), bold(14.0), th().text);
+                                        if toggle(ui, vec2(52.0, 22.0), "Mute", a.mute, th().hot).clicked() {
+                                            sh.cmds.lock().unwrap().push(Cmd::AppMute(a.exe.clone(), !a.mute));
+                                        }
+                                    });
+                                    app_volume(ui, w - 16.0, a, peak, &sh);
                                 });
-                                app_volume(ui, 182.0, a, peak, &sh);
                             });
                         });
-                    });
-                }
-            });
+                    }
+                });
+            }
         });
     }
 }
@@ -798,42 +776,22 @@ pub fn name_box(ui: &mut Ui, name: &mut String) {
 }
 
 const ADD: f32 = 34.0;
-const HEAD: f32 = 24.0;
 const GAP: f32 = 6.0;
-const SPLIT: f32 = 12.0;
 
 /// Narrowest and widest a channel gets in each layout.
 fn column(look: Look) -> (f32, f32) {
     if look == Look::Slim {
         (112.0, 136.0)
     } else {
-        (150.0, 210.0)
+        (140.0, 240.0)
     }
 }
 
-/// Main window size and minimum for what it has to show.
-pub fn window_size(c: &Config, settings: bool, parts: &[Part]) -> (egui::Vec2, egui::Vec2) {
-    let has = |p| parts.contains(&p);
-    let n = c.strips.iter().filter(|s| s.shown && has(if s.is_audio() { Part::Audio } else { Part::Inputs })).count();
-    let m = if has(Part::Outputs) { c.outs.iter().filter(|o| o.shown).count() } else { 0 };
-    if settings {
-        return (vec2(820.0, 640.0), vec2(700.0, 560.0));
-    }
-    let groups = [Part::Inputs, Part::Audio, Part::Outputs].iter().filter(|p| has(**p)).count() as f32;
-    if groups == 0.0 {
-        return (vec2(620.0, 260.0), vec2(600.0, 220.0));
-    }
-    if c.look == Look::Compact {
-        let h = 48.0 + (n + m) as f32 * 33.0 + groups * 30.0 + 24.0;
-        return (vec2(680.0, h), vec2(600.0, h));
-    }
-    let need = (n + m) as f32 * (column(c.look).0 + GAP) + groups * (ADD + GAP + SPLIT) + 24.0;
-    if c.look == Look::Slim {
-        let min = vec2(need.max(600.0), 380.0);
-        return (vec2(min.x, 470.0), min);
-    }
-    let min = vec2(need.max(if c.advanced { 920.0 } else { 640.0 }), if c.advanced { 760.0 } else { 540.0 });
-    (vec2(min.x.max(860.0), if c.advanced { 860.0 } else { 620.0 }), min)
+/// Window size from last time, and the smallest it can go.
+pub fn window_size(c: &Config) -> (egui::Vec2, egui::Vec2) {
+    let min = vec2(640.0, 420.0);
+    let size = c.window.filter(|w| w.iter().all(|v| (100.0..10_000.0).contains(v))).map_or(vec2(1300.0, 860.0), |w| w.into());
+    (size.max(min), min)
 }
 
 pub fn reopen_all(sh: &Shared) {
@@ -1062,9 +1020,8 @@ impl eframe::App for Window {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.config.quit_on_close && self._tray.is_some() && !shell::QUIT.load(Relaxed) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.hiding = 2;
+            self.hiding = 1;
         }
-        // The extra windows close first. They can't once this one is gone.
         if self.hiding > 0 {
             self.hiding -= 1;
             if self.hiding == 0 {
@@ -1072,8 +1029,7 @@ impl eframe::App for Window {
             }
             ctx.request_repaint();
         }
-        // The other windows keep going while this one is minimized.
-        let away = self.config.panes.is_empty() && ctx.input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
+        let away = ctx.input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
         self.tucked = self.hiding > 0 || shell::hidden();
         let hidden = self.tucked || away;
         self.engine.shared.visible.store(!hidden, Relaxed);
@@ -1086,7 +1042,15 @@ impl eframe::App for Window {
         ctx.request_repaint_after(Duration::from_millis(pace));
 
         for i in 0..STRIPS {
-            let want = self.engine.shared.strips[i].cleaner.lock().unwrap().clone();
+            let sh = &self.engine.shared;
+            let p = &sh.strips[i];
+            let studio = *p.cleaner.lock().unwrap() == crate::fx::Cleaner::Studio;
+            let want = (
+                p.cleaner.lock().unwrap().clone(),
+                p.smart.load(Relaxed),
+                studio && crate::ai::usable(sh, crate::ai::VOICE),
+                p.smart.load(Relaxed) && crate::ai::usable(sh, crate::ai::GATE),
+            );
             if want != self.cleaners[i] {
                 self.engine.load_cleaner(i);
                 self.cleaners[i] = want;
@@ -1129,68 +1093,48 @@ impl eframe::App for Window {
         if self.config.theme(light) != self.shown {
             self.restyle(ui.ctx());
         }
-        let pad = egui::Frame::NONE.fill(th().bg).inner_margin(egui::Margin::symmetric(12, 6));
         let bar = egui::Frame::NONE.fill(th().bg).inner_margin(egui::Margin { left: 14, right: 0, top: 0, bottom: 0 });
         egui::Panel::top("head").exact_size(48.0).show_separator_line(false).frame(bar).show(ui, |ui| {
             crate::frame::drag_area(ui);
             self.header(ui)
         });
         crate::frame::edges(ui.ctx());
-        let look = self.config.look;
-        let parts = self.docked();
-        // Grow the window when a new column or the advanced controls need the room.
-        let fit = (self.sources().len(), self.outputs().len(), look, self.config.advanced, self.set.open, parts.clone());
-        if self.fitted.as_ref() != Some(&fit) {
-            let (size, min) = window_size(&self.config, self.set.open, &parts);
-            let now = ui.ctx().content_rect().size();
-            if look.small() {
-                sh.strips.iter().for_each(|s| s.solo.store(false, Relaxed));
+        sh.media_on.store(self.is_open(Part::Playing), Relaxed);
+        if !self.is_open(Part::Eq) {
+            sh.scope.target.store(0, Relaxed);
+            sh.eq_skip.store(0, Relaxed);
+        }
+        self.use_new_tools();
+        if !self.config.advanced {
+            // Solo has no button in the simple view, so don't leave one stuck on.
+            sh.strips.iter().for_each(|s| s.solo.store(false, Relaxed));
+        }
+        ui.ctx().input(|i| {
+            let v = i.viewport();
+            if v.maximized != Some(true) && v.minimized != Some(true) {
+                let s = i.content_rect().size();
+                self.config.window = Some([s.x.round(), s.y.round()]);
             }
-            // Small layouts hug their contents, so size them exactly when they change.
-            let new_look = self.fitted.as_ref().is_some_and(|f| (f.2 != look && (f.2.small() || look.small())) || (f.4 != self.set.open && look.small()) || f.5 != parts);
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min));
-            if new_look {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-            } else if now.x < min.x || now.y < min.y {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(now.max(min)));
-            }
-            self.fitted = Some(fit);
-        }
-        if !self.config.greeted {
-            let devices = self.devices.clone();
-            egui::CentralPanel::default().frame(pad).show(ui, |ui| self.welcome_page(ui, &devices));
-            return;
-        }
-        if self.tucked {
-            // Next time they open where they were left, not where they first opened.
-            self.born.clear();
-        } else {
-            self.show_panes(ui.ctx());
-        }
-        if self.set.open {
-            let devices = self.devices.clone();
-            egui::CentralPanel::default().frame(pad).show(ui, |ui| self.settings_page(ui, &devices));
-            return;
-        }
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(th().bg).inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 10 })).show(ui, |ui| {
-            if parts.is_empty() || parts == [Part::Programs] && look.small() {
-                ui.add_space(30.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new("Everything is in its own window").font(bold(18.0)));
-                    ui.label(egui::RichText::new("Use Windows, above, to bring parts back one at a time.").color(th().dim));
-                    ui.add_space(12.0);
-                    if toggle(ui, vec2(170.0, 32.0), "Bring everything back", true, th().accent).clicked() {
-                        crate::panes::MIXER.into_iter().for_each(|p| self.bring_back(p));
-                    }
-                });
-                return;
-            }
-            let show: Vec<Part> = parts.iter().copied().filter(|p| !look.small() || *p != Part::Programs).collect();
-            self.mixer(ui, &show, look, self.config.advanced && !look.small());
         });
+        let pad = egui::Frame::NONE.fill(th().bg).inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 8 });
+        egui::CentralPanel::default().frame(pad).show(ui, |ui| {
+            let devices = self.devices.clone();
+            if !self.config.greeted {
+                self.welcome_page(ui, &devices);
+            } else if self.set.open {
+                self.settings_page(ui, &devices);
+            } else {
+                self.panels(ui);
+            }
+        });
+        if self.dock_saved.elapsed() > Duration::from_secs(1) && !ui.input(|i| i.pointer.any_down()) {
+            self.dock_saved = Instant::now();
+            self.config.dock = crate::dock::write(&self.dock);
+        }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.config.dock = crate::dock::write(&self.dock);
         self.config.capture(&self.engine.shared);
         self.config.save();
         self.engine.stop();

@@ -23,6 +23,10 @@ pub struct Strip {
     pub limit: f32,
     pub reverb: f32,
     pub echo: f32,
+    pub deess: f32,
+    pub warm: f32,
+    pub level: f32,
+    pub smart: bool,
     pub mono: bool,
     pub mute: bool,
     /// Older files only have this simple on/off list.
@@ -81,7 +85,7 @@ pub enum Look {
     Compact,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Part {
     Inputs,
     Audio,
@@ -90,9 +94,21 @@ pub enum Part {
     Playing,
     Eq,
     Wiring,
+    Mic,
+    Tools,
+    /// Details of one source. Only while someone is using it.
+    Tune,
 }
 
 impl Part {
+    /// Everything that can be switched on from the Layout menu.
+    pub const ALL: [Part; 9] = [Part::Inputs, Part::Audio, Part::Outputs, Part::Mic, Part::Eq, Part::Tools, Part::Playing, Part::Programs, Part::Wiring];
+
+    /// Panels of channels can each have their own look.
+    pub fn group(self) -> Option<usize> {
+        [Part::Inputs, Part::Audio, Part::Outputs].iter().position(|p| *p == self)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Part::Inputs => "Inputs",
@@ -102,22 +118,11 @@ impl Part {
             Part::Playing => "Now playing",
             Part::Eq => "EQ",
             Part::Wiring => "Wire map",
+            Part::Mic => "Studio mic",
+            Part::Tools => "AI tools",
+            Part::Tune => "Fine-tune",
         }
     }
-}
-
-/// A window of its own holding some parts of the app.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
-#[serde(default)]
-pub struct Pane {
-    pub id: u32,
-    pub parts: Vec<Part>,
-    pub look: Look,
-    pub advanced: bool,
-    /// Stays above other windows.
-    pub top: bool,
-    pub at: Option<[f32; 2]>,
-    pub size: [f32; 2],
 }
 
 impl Look {
@@ -147,7 +152,13 @@ pub struct Config {
     /// Looks the user saved.
     pub looks: Vec<LookProfile>,
     pub eqs: Vec<EqPreset>,
-    pub panes: Vec<Pane>,
+    /// Where the panels are, and arrangements the user saved.
+    pub dock: String,
+    pub layouts: Vec<(String, String)>,
+    pub locked: bool,
+    /// A look for just the Inputs, Audio or Outputs panel.
+    pub part_looks: [Option<Look>; 3],
+    pub window: Option<[f32; 2]>,
     pub advanced: bool,
     pub strips: Vec<Strip>,
     pub outs: Vec<Out>,
@@ -176,14 +187,18 @@ impl Default for Config {
         outs[0].shown = true;
         outs[3].shown = true;
         Self {
-            look: Look::Console,
+            look: Look::Slim,
             mode: Mode::System,
             dark: Theme::Slate,
             light: Theme::Daylight,
             accent: theme::BLUE,
             looks: vec![],
             eqs: vec![],
-            panes: vec![],
+            dock: String::new(),
+            layouts: vec![],
+            locked: false,
+            part_looks: [None; 3],
+            window: None,
             advanced: false,
             strips,
             outs,
@@ -258,6 +273,11 @@ pub fn fill_eq(saved: &[Band]) -> [Band; BANDS] {
     eq
 }
 
+/// Where OpenVB keeps its settings and downloads.
+pub fn folder() -> Option<PathBuf> {
+    path()?.parent().map(|p| p.to_path_buf())
+}
+
 fn path() -> Option<PathBuf> {
     let base = std::env::var_os("OPENVB_DIR")
         .map(PathBuf::from)
@@ -296,7 +316,6 @@ impl Config {
             }
         }
         self.outs[0].shown = true;
-        self.panes.retain(|p| !p.parts.is_empty() && p.size.iter().all(|v| (100.0..10000.0).contains(v)));
     }
 
     /// The theme to show, given whether Windows itself is set to light.
@@ -316,7 +335,9 @@ impl Config {
         (c.look, c.mode, c.dark, c.light, c.accent, c.looks) = (self.look, self.mode, self.dark, self.light, self.accent, self.looks.clone());
         (c.advanced, c.quit_on_close, c.link, c.latency) = (self.advanced, self.quit_on_close, self.link.clone(), self.latency);
         c.no_updates = self.no_updates;
-        (c.greeted, c.map, c.eqs, c.panes) = (true, self.map.clone(), self.eqs.clone(), self.panes.clone());
+        (c.greeted, c.map, c.eqs) = (true, self.map.clone(), self.eqs.clone());
+        (c.dock, c.layouts, c.locked) = (self.dock.clone(), self.layouts.clone(), self.locked);
+        (c.part_looks, c.window) = (self.part_looks, self.window);
         Some(c)
     }
 
@@ -351,6 +372,10 @@ impl Config {
             p.limit.set(s.limit);
             p.reverb.set(s.reverb);
             p.echo.set(s.echo);
+            p.deess.set(s.deess);
+            p.warm.set(s.warm);
+            p.level.set(s.level);
+            p.smart.store(s.smart, Relaxed);
             p.mono.store(s.mono, Relaxed);
             p.mute.store(s.mute, Relaxed);
             p.wires.store(s.wires.unwrap_or_else(|| straight(s.routes)), Relaxed);
@@ -399,6 +424,10 @@ impl Config {
                 limit: p.limit.get(),
                 reverb: p.reverb.get(),
                 echo: p.echo.get(),
+                deess: p.deess.get(),
+                warm: p.warm.get(),
+                level: p.level.get(),
+                smart: p.smart.load(Relaxed),
                 mono: p.mono.load(Relaxed),
                 mute: p.mute.load(Relaxed),
                 routes: (0..OUTS).filter(|&o| p.goes_to(o)).fold(0, |m, o| m | 1 << o),

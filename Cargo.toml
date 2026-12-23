@@ -1,6 +1,6 @@
 [package]
 name = "openvb"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "A small, low-latency audio mixer for Windows"
 license = "MIT"
@@ -11,6 +11,10 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "link
 rtrb = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-20"] }
+realfft = "3.5"
+miniz_oxide = { version = "0.8", features = ["with-alloc"] }
+egui_dock = { version = "0.23", features = ["serde"] }
 nnnoiseless = { version = "0.5", default-features = false }
 symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "alac", "aiff"] }
 

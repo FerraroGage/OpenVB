@@ -127,111 +127,167 @@ impl Window {
             // The main output is the one that changes what you hear.
             self.eq.chan = STRIPS;
         }
-        // Everything there is to equalize, one click apart.
-        for (what, list) in [("Sources", self.sources()), ("Outputs", self.outputs().into_iter().map(|o| STRIPS + o).collect())] {
+        let space = ui.available_size();
+        // A short panel puts the sliders beside the graph; a tall one puts them under it.
+        let beside = space.y < 470.0 && space.x > 560.0;
+        let roomy = space.y > 560.0;
+        let mut go = None;
+        if roomy {
+            // Everything there is to equalize, one click apart.
             ui.horizontal_wrapped(|ui| {
-                ui.add_sized([58.0, 28.0], egui::Label::new(egui::RichText::new(what).color(th().dim)));
-                for c in list {
+                for c in all {
                     let name = self.chan_name(c);
-                    let w = (name.chars().count() as f32 * 7.5 + 22.0).clamp(64.0, 170.0);
-                    let r = toggle(ui, vec2(w, 28.0), &name, self.eq.chan == c, th().accent);
+                    let w = (name.chars().count() as f32 * 7.5 + 22.0).clamp(56.0, 170.0);
+                    let r = toggle(ui, vec2(w, 26.0), &name, self.eq.chan == c, th().accent);
                     if self.has_eq(c) {
                         ui.painter().circle_filled(r.rect.right_top() + vec2(-6.0, 6.0), 3.0, th().flow);
                     }
                     if r.clicked() {
-                        self.eq.chan = c;
-                        self.eq.spec.clear();
+                        go = Some(c);
                     }
                 }
             });
         }
-        ui.add_space(6.0);
         let chan = self.eq.chan;
         sh.scope.target.store(chan as u32 + 1, Relaxed);
         let (slot, gen) = if chan < STRIPS { (&sh.strips[chan].eq, &sh.strips[chan].fine_gen) } else { (&sh.outs[chan - STRIPS].eq, &sh.outs[chan - STRIPS].eq_gen) };
         let mut bands = *slot.lock().unwrap();
         let before = bands;
-
         let mic = chan < STRIPS && !self.config.strips[chan].is_audio();
+        let detail = self.eq.detail;
         let mut drop = None;
         ui.horizontal_wrapped(|ui| {
-            ui.add_sized([58.0, 28.0], egui::Label::new(egui::RichText::new("Presets").color(th().dim)));
-            for (name, about, fits, gains, cut) in PRESETS {
-                if fits == if mic { For::Audio } else { For::Mic } {
-                    continue;
-                }
-                let c = curve(gains, cut);
-                let w = name.chars().count() as f32 * 7.0 + 20.0;
-                if toggle(ui, vec2(w, 26.0), name, c == bands, th().accent).on_hover_text(about).clicked() {
-                    bands = c;
-                }
-            }
-            for (k, p) in self.config.eqs.iter().enumerate() {
-                let c = fill_eq(&p.bands);
-                let w = (p.name.chars().count() as f32 * 7.0 + 20.0).min(180.0);
-                let r = toggle(ui, vec2(w, 26.0), &p.name, c == bands, th().accent).on_hover_text("Yours. Right-click to delete it.");
-                if r.clicked() {
-                    bands = c;
-                }
-                r.context_menu(|ui| {
-                    if ui.button(format!("Delete {}", p.name)).clicked() {
-                        drop = Some(k);
-                        ui.close();
+            if !roomy {
+                let names: Vec<(usize, String)> =
+                    self.sources().into_iter().chain(self.outputs().into_iter().map(|o| STRIPS + o)).map(|c| (c, self.chan_name(c))).collect();
+                egui::ComboBox::from_id_salt("eq of").width(124.0).truncate().selected_text(self.chan_name(chan)).show_ui(ui, |ui| {
+                    for (c, n) in names {
+                        let n = if self.has_eq(c) { format!("{n}, EQ on") } else { n };
+                        if ui.selectable_label(c == chan, n).clicked() {
+                            go = Some(c);
+                        }
                     }
                 });
             }
-        });
-        if let Some(k) = drop {
-            self.config.eqs.remove(k);
-        }
-        ui.add_space(6.0);
-
-        self.listen(&sh);
-        let rate = sh.rate.load(Relaxed) as f32;
-        let knobs = if chan < STRIPS { [sh.strips[chan].low.get(), sh.strips[chan].mid.get(), sh.strips[chan].high.get()] } else { [0.0; 3] };
-        let w = ui.available_width();
-        let detail = self.eq.detail;
-        let foot = if detail { 200.0 } else { 172.0 } + if chan >= STRIPS { 34.0 } else { 0.0 } + 66.0;
-        let h = (ui.available_height() - foot).max(150.0);
-        graph(ui, vec2(w, h), &mut bands, rate, &self.eq.spec, knobs, &mut self.eq.hint);
-        ui.add_space(4.0);
-        let mut help = format!("{}. {}", ZONES[self.eq.hint].1, ZONES[self.eq.hint].2);
-        if knobs.iter().any(|k| k.abs() > 0.05) {
-            help += " The curve includes this source's Low, Mid and High knobs.";
-        }
-        ui.add(egui::Label::new(egui::RichText::new(help).color(th().dim).size(13.0)).truncate());
-        ui.add_space(4.0);
-        if detail {
-            band_rows(ui, &mut bands);
-        } else {
-            sliders(ui, &mut bands, &mut self.eq.hint);
-        }
-        ui.add_space(6.0);
-        if chan >= STRIPS {
-            self.output_effects(ui, chan - STRIPS);
-        }
-        ui.horizontal(|ui| {
-            let hold = toggle(ui, vec2(132.0, 28.0), "Hold for no EQ", false, th().accent)
+            let list: Vec<(String, &str, [Band; BANDS], bool)> = PRESETS
+                .iter()
+                .filter(|p| p.2 != if mic { For::Audio } else { For::Mic })
+                .map(|p| (p.0.to_string(), p.1, curve(p.3, p.4), false))
+                .chain(self.config.eqs.iter().map(|p| (p.name.clone(), "Yours. Right-click to delete it.", fill_eq(&p.bands), true)))
+                .collect();
+            if roomy {
+                for (name, about, c, yours) in &list {
+                    let w = (name.chars().count() as f32 * 7.0 + 18.0).min(180.0);
+                    let r = toggle(ui, vec2(w, 24.0), name, *c == bands, th().accent).on_hover_text(*about);
+                    if r.clicked() {
+                        bands = *c;
+                    }
+                    if *yours {
+                        r.context_menu(|ui| {
+                            if ui.button(format!("Delete {name}")).clicked() {
+                                drop = Some(name.clone());
+                                ui.close();
+                            }
+                        });
+                    }
+                }
+            } else {
+                let now = list.iter().find(|p| p.2 == bands).map_or("Custom", |p| p.0.as_str());
+                egui::ComboBox::from_id_salt("eq preset").width(124.0).height(400.0).selected_text(now).show_ui(ui, |ui| {
+                    for (name, about, c, _) in &list {
+                        if ui.selectable_label(*c == bands, name).on_hover_text(*about).clicked() {
+                            bands = *c;
+                        }
+                    }
+                });
+            }
+            let hold = toggle(ui, vec2(104.0, 24.0), "Hold for no EQ", false, th().accent)
                 .on_hover_text("Hold it down to hear the sound without the EQ, then let go to compare");
             sh.eq_skip.store(if hold.is_pointer_button_down_on() { chan as u32 + 1 } else { 0 }, Relaxed);
-            if toggle(ui, vec2(60.0, 28.0), "Reset", false, th().accent).clicked() {
+            if toggle(ui, vec2(50.0, 24.0), "Reset", false, th().accent).clicked() {
                 bands = flat_eq();
             }
-            if toggle(ui, vec2(92.0, 28.0), if detail { "Simple" } else { "More detail" }, detail, th().accent)
+            if toggle(ui, vec2(56.0, 24.0), if detail { "Simple" } else { "Details" }, detail, th().accent)
                 .on_hover_text("Choose the shape, exact pitch and width of each band")
                 .clicked()
             {
                 self.eq.detail = !detail;
             }
-            ui.add_space(12.0);
-            ui.add(egui::TextEdit::singleline(&mut self.eq.name).hint_text("Name this curve").char_limit(22).desired_width(120.0));
-            let name = self.eq.name.trim().to_string();
-            if ui.add_enabled(!name.is_empty(), egui::Button::new("Save preset")).clicked() {
-                self.config.eqs.retain(|p| p.name != name);
-                self.config.eqs.push(EqPreset { name, bands: bands.to_vec() });
-                self.eq.name.clear();
-            }
+            let r = toggle(ui, vec2(46.0, 24.0), "Save", false, th().accent).on_hover_text("Keep this curve as a preset");
+            egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.eq.name).hint_text("Name this curve").char_limit(22).desired_width(140.0));
+                    let name = self.eq.name.trim().to_string();
+                    if ui.add_enabled(!name.is_empty(), egui::Button::new("Save")).clicked() {
+                        self.config.eqs.retain(|p| p.name != name);
+                        self.config.eqs.push(EqPreset { name, bands: bands.to_vec() });
+                        self.eq.name.clear();
+                        ui.close();
+                    }
+                });
+            });
         });
+        if let Some(name) = drop {
+            self.config.eqs.retain(|p| p.name != name);
+        }
+        ui.add_space(4.0);
+
+        self.listen(&sh);
+        let rate = sh.rate.load(Relaxed) as f32;
+        let knobs = if chan < STRIPS { [sh.strips[chan].low.get(), sh.strips[chan].mid.get(), sh.strips[chan].high.get()] } else { [0.0; 3] };
+        let space = ui.available_size();
+        let help = |w: &Self| {
+            let mut t = format!("{}. {}", ZONES[w.eq.hint].1, ZONES[w.eq.hint].2);
+            if knobs.iter().any(|k| k.abs() > 0.05) {
+                t += " The curve includes this source's Low, Mid and High knobs.";
+            }
+            egui::Label::new(egui::RichText::new(t).color(th().dim).size(13.0)).truncate()
+        };
+        let extra = if chan >= STRIPS && (roomy || !beside) { 30.0 } else { 0.0 };
+        if beside {
+            let h = (space.y - 24.0).max(110.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let side = if detail { 400.0f32.min(space.x * 0.55) } else { (space.x * 0.42).clamp(250.0, 460.0) };
+                graph(ui, vec2(space.x - side - 8.0, h), &mut bands, rate, &self.eq.spec, knobs, &mut self.eq.hint);
+                ui.allocate_ui(vec2(side, h), |ui| {
+                    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                        if detail {
+                            ui.vertical(|ui| {
+                                band_rows(ui, &mut bands);
+                                if chan >= STRIPS {
+                                    self.output_effects(ui, chan - STRIPS);
+                                }
+                            });
+                        } else {
+                            sliders(ui, &mut bands, &mut self.eq.hint, h);
+                        }
+                    });
+                });
+            });
+            ui.add(help(self));
+        } else {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                let low = if detail { 180.0 } else { 140.0 };
+                let h = (space.y - low - extra - 40.0).max(120.0);
+                graph(ui, vec2(space.x, h), &mut bands, rate, &self.eq.spec, knobs, &mut self.eq.hint);
+                ui.add_space(2.0);
+                ui.add(help(self));
+                if detail {
+                    egui::ScrollArea::horizontal().show(ui, |ui| ui.vertical(|ui| band_rows(ui, &mut bands)));
+                } else {
+                    sliders(ui, &mut bands, &mut self.eq.hint, 140.0);
+                }
+                if chan >= STRIPS {
+                    ui.add_space(4.0);
+                    self.output_effects(ui, chan - STRIPS);
+                }
+            });
+        }
+        if let Some(c) = go {
+            self.eq.chan = c;
+            self.eq.spec.clear();
+        }
         if bands != before {
             *slot.lock().unwrap() = bands;
             gen.fetch_add(1, Relaxed);
@@ -285,12 +341,13 @@ fn within(db: f32, now: f32) -> f32 {
 }
 
 /// One named slider for each band.
-fn sliders(ui: &mut Ui, bands: &mut [Band; BANDS], hint: &mut usize) {
-    let w = (ui.available_width() - 5.0 * 6.0) / 6.0;
+fn sliders(ui: &mut Ui, bands: &mut [Band; BANDS], hint: &mut usize, h: f32) {
+    let gap = if ui.available_width() < 400.0 { 3.0 } else { 6.0 };
+    let w = ((ui.available_width() - 5.0 * gap) / 6.0).max(36.0);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.x = gap;
         for b in bands.iter_mut() {
-            let (r, resp) = ui.allocate_exact_size(vec2(w, 140.0), Sense::click_and_drag());
+            let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
             let t = th();
             let g = ui.painter();
             let z = zone(b.freq);
@@ -298,7 +355,7 @@ fn sliders(ui: &mut Ui, bands: &mut [Band; BANDS], hint: &mut usize) {
             if hot {
                 *hint = z;
             }
-            g.rect_filled(r, crate::theme::ROUND, t.panel);
+            g.rect_filled(r, crate::theme::ROUND, t.bg);
             let track = Rect::from_x_y_ranges(r.center().x - 3.0..=r.center().x + 3.0, r.top() + 26.0..=r.bottom() - 24.0);
             let reach = track.height() / 2.0;
             let mut db = b.gain;
@@ -325,7 +382,7 @@ fn sliders(ui: &mut Ui, bands: &mut [Band; BANDS], hint: &mut usize) {
             g.rect_filled(track, 3.0, t.well);
             g.hline(r.center().x - 11.0..=r.center().x + 11.0, track.center().y, Stroke::new(1.0, t.edge));
             g.rect_filled(Rect::from_x_y_ranges(track.x_range(), y.min(track.center().y)..=y.max(track.center().y)), 3.0, t.accent);
-            let cap = Rect::from_center_size(pos2(r.center().x, y), vec2(46.0, 20.0));
+            let cap = Rect::from_center_size(pos2(r.center().x, y), vec2(46.0f32.min(w - 2.0), 20.0));
             g.rect(cap, crate::theme::ROUND, t.cap, Stroke::new(1.0, if hot { t.accent } else { t.well }), egui::StrokeKind::Outside);
             let text = if b.on && b.shape.cuts() {
                 "cut".into()

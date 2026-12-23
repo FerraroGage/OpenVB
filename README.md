@@ -39,15 +39,30 @@ A red line through an output button means that route would feed back, so it is o
 
 ![The advanced view](docs/advanced.png)
 
-## Windows of their own
+## Panels
 
-**Windows**, at the top, gives any part its own window: Inputs, Audio, Outputs, Programs, Now playing, EQ and the wire
-map. Each one has a **Customize** menu for what it shows, its layout, and keeping it on top. They reopen where you
-left them. Closing one puts its part back in the main window.
-
-![Now playing](docs/playing.png)
+The window is made of panels: Inputs, Audio, Outputs, Studio mic, EQ, AI tools, Now playing, Programs and the wire map.
+Drag a tab to move its panel beside, above or behind another. Drag the gap between two to resize. Right-click a tab to
+float it or give those channels their own look. **Layout** has ready-made arrangements, and saves yours.
 
 ![The equalizer](docs/eq.png)
+
+## Studio mic
+
+- **Tune to my voice** listens to your room, then to you, and sets the noise removal, volume and EQ to match.
+- **Hear myself** records six seconds and loops it to you alone, so you can hear each change as you make it. **Before**
+  and **After** compare.
+- Five ready-made sounds: Natural, Podcast, Radio, Gaming and Soft.
+- Sliders for noise removal, even volume, auto level, warmth, S sounds and a gate.
+
+## AI tools
+
+These are optional. Each one downloads when you ask, is checked against a known fingerprint, and runs on your PC.
+Nothing you say is sent anywhere.
+
+- **Studio noise removal** is [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva (Apache 2.0), at full 48 kHz.
+- **Smart gate** is [Silero VAD](https://github.com/snakers4/silero-vad) (MIT). It opens your mic for speech only.
+- They run on Microsoft's [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT), which downloads with the first one.
 
 ## Settings
 

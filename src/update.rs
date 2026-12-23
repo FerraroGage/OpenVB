@@ -142,6 +142,8 @@ pub fn install(sh: &Arc<Shared>, r: Release) {
     });
 }
 
+pub use os::{fetch, sha256};
+
 #[cfg(windows)]
 mod os {
     use windows::core::{w, HSTRING, PCWSTR};
@@ -179,7 +181,7 @@ mod os {
             Some((h, p)) => (h, p.parse().map_err(|_| "Bad address")?),
             None => (host, 443),
         };
-        let off = |_| "Can't reach GitHub. Check the internet connection.".to_string();
+        let off = |_| "Can't reach the internet. Check the connection.".to_string();
         unsafe {
             let agent = w!("OpenVB");
             let session = Handle::new(WinHttpOpen(agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
@@ -200,7 +202,7 @@ mod os {
             )
             .map_err(off)?;
             if code != 200 {
-                return Err(format!("GitHub answered with error {code}. Try again later."));
+                return Err(format!("The download site answered with error {code}. Try again later."));
             }
             let mut all = vec![];
             let mut buf = vec![0u8; 64 * 1024];
