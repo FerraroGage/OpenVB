@@ -2,7 +2,7 @@ Record and edit inside OpenVB, change your whole sound in one click, and build y
 
 **To install:** download the setup file below and run it. It doesn't need an admin password. Windows may warn that the publisher is unknown, because the file isn't signed. If you'd rather not install, use the zip.
 
-**Updating:** just run the new setup. Your settings and presets are kept.
+**Updating:** press Update in OpenVB, or run the new setup. Your settings and presets are kept.
 
 New since 0.6.0:
 
