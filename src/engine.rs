@@ -416,6 +416,10 @@ pub struct Shared {
     pub delay_ms: AtomicF32,
     pub quit: AtomicBool,
     pub visible: AtomicBool,
+    /// The window is drawing slowly because nothing moves.
+    pub resting: AtomicBool,
+    /// Draw the window now.
+    pub wake: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     pub shortcuts: Mutex<Vec<Shortcut>>,
     pub link: Mutex<Link>,
     /// Outputs first, then sources.
@@ -714,6 +718,9 @@ pub struct Mixer {
     aux: [Option<Producer<[f32; 2]>>; OUTS],
     /// Recordings to files, then recordings for the editor.
     tape: [Option<Producer<[f32; 2]>>; TAPES * 2],
+    /// How long each source and output has been silent, in frames.
+    rest: [u32; STRIPS],
+    out_rest: [u32; OUTS],
     /// The editor playing its project.
     deck: Option<Consumer<[f32; 2]>>,
     deck_gain: f32,
@@ -739,6 +746,8 @@ impl Mixer {
             inputs: Default::default(),
             aux: Default::default(),
             tape: Default::default(),
+            rest: [0; STRIPS],
+            out_rest: [0; OUTS],
             deck: None,
             deck_gain: 0.0,
             fx: std::array::from_fn(|_| StripFx::new(rate as f32)),
@@ -826,49 +835,55 @@ impl Mixer {
             let plain = rehearsing && shared.take.raw.load(Relaxed);
             let before = tmp;
             let buf = &mut tmp[..n];
-            match p.center.load(Relaxed) {
-                0 => {}
-                c => fx.center.run(buf, self.rate as f32, c == 2),
-            }
-            let clean = p.denoise.get();
-            match &mut fx.ai {
-                Some(ai) => ai.run(buf),
-                None if clean > 0.0 => fx.denoise.run(buf, clean),
-                None => {}
-            }
-            self.dsp[i].run(
-                buf,
-                Tone { low: p.low.get(), mid: p.mid.get(), high: p.high.get(), gate: p.gate.get(), comp: p.comp.get(), pan: p.pan.get(), mono: p.mono.load(Relaxed) },
-            );
-            let gen = p.fine_gen.load(Relaxed);
-            if gen != fx.eq.seen {
-                if let (Ok(bands), Ok(fine)) = (p.eq.try_lock(), p.fine.try_lock()) {
-                    fx.eq.load(self.rate as f32, &bands);
-                    self.dsp[i].fine = *fine;
-                    fx.eq.seen = gen;
+            // Nothing coming in and every tail has died away: effects would only turn zeros into zeros.
+            let nothing = silent(buf);
+            let asleep = nothing && self.rest[i] > self.rate * 4;
+            if !asleep {
+                match p.center.load(Relaxed) {
+                    0 => {}
+                    c => fx.center.run(buf, self.rate as f32, c == 2),
                 }
-            }
-            if skip != i + 1 {
-                fx.eq.run(buf);
-            }
-            let (deess, warm, even) = (p.deess.get(), p.warm.get(), p.level.get());
-            if deess > 0.0 {
-                fx.deess.run(buf, self.rate as f32, deess);
-            }
-            if even > 0.0 {
-                fx.level.run(buf, self.rate as f32, even);
-            }
-            if warm > 0.0 {
-                dsp::warm(buf, warm);
-            }
-            shared.scope.feed(i, buf);
-            let fine = self.dsp[i].fine;
-            let (echo, reverb, limit) = (p.echo.get(), p.reverb.get(), p.limit.get());
-            if echo > 0.0 {
-                fx.echo.run(buf, echo, fine.echo_ms, fine.echo_repeat);
-            }
-            if reverb > 0.0 {
-                fx.reverb.run(buf, reverb, fine.reverb_size, fine.reverb_tone);
+                let clean = p.denoise.get();
+                match &mut fx.ai {
+                    Some(ai) => ai.run(buf),
+                    None if clean > 0.0 => fx.denoise.run(buf, clean),
+                    None => {}
+                }
+                self.dsp[i].run(
+                    buf,
+                    Tone { low: p.low.get(), mid: p.mid.get(), high: p.high.get(), gate: p.gate.get(), comp: p.comp.get(), pan: p.pan.get(), mono: p.mono.load(Relaxed) },
+                );
+                let gen = p.fine_gen.load(Relaxed);
+                if gen != fx.eq.seen {
+                    if let (Ok(bands), Ok(fine)) = (p.eq.try_lock(), p.fine.try_lock()) {
+                        fx.eq.load(self.rate as f32, &bands);
+                        self.dsp[i].fine = *fine;
+                        fx.eq.seen = gen;
+                    }
+                }
+                if skip != i + 1 {
+                    fx.eq.run(buf);
+                }
+                let (deess, warm, even) = (p.deess.get(), p.warm.get(), p.level.get());
+                if deess > 0.0 {
+                    fx.deess.run(buf, self.rate as f32, deess);
+                }
+                if even > 0.0 {
+                    fx.level.run(buf, self.rate as f32, even);
+                }
+                if warm > 0.0 {
+                    dsp::warm(buf, warm);
+                }
+                shared.scope.feed(i, buf);
+                let fine = self.dsp[i].fine;
+                let (echo, reverb) = (p.echo.get(), p.reverb.get());
+                if echo > 0.0 {
+                    fx.echo.run(buf, echo, fine.echo_ms, fine.echo_repeat);
+                }
+                if reverb > 0.0 {
+                    fx.reverb.run(buf, reverb, fine.reverb_size, fine.reverb_tone);
+                }
+                self.rest[i] = if nothing && silent(buf) { self.rest[i].saturating_add(n as u32) } else { 0 };
             }
             for k in [OUTS + i, TAPES + OUTS + i] {
                 if let Some(w) = self.tape[k].as_mut() {
@@ -880,6 +895,7 @@ impl Mixer {
             let g = level(p.gain_db.get());
             dsp::ramp(buf, self.strip_gain[i], g);
             self.strip_gain[i] = g;
+            let limit = p.limit.get();
             if limit > 0.0 {
                 fx.limit.run(buf, dsp::db(-40.0 * limit));
             }
@@ -908,30 +924,36 @@ impl Mixer {
         for (o, p) in shared.outs.iter().enumerate() {
             let buf = &mut self.buses[o][..n];
             let fx = &mut self.out_fx[o];
-            if p.mono.load(Relaxed) {
-                for f in buf.iter_mut() {
-                    *f = [(f[0] + f[1]) * 0.5; 2];
+            // The same for outputs, but waiting longer than the longest delay.
+            let nothing = silent(buf);
+            let asleep = nothing && self.out_rest[o] > self.rate * 3;
+            if !asleep {
+                if p.mono.load(Relaxed) {
+                    for f in buf.iter_mut() {
+                        *f = [(f[0] + f[1]) * 0.5; 2];
+                    }
                 }
-            }
-            let (echo, reverb) = (p.echo.get(), p.reverb.get());
-            if echo > 0.0 {
-                fx.echo.run(buf, echo, 320.0, 0.45);
-            }
-            if reverb > 0.0 {
-                fx.reverb.run(buf, reverb, 0.65, 0.5);
-            }
-            let gen = p.eq_gen.load(Relaxed);
-            if gen != fx.eq.seen {
-                // If the window is mid-change, keep the old curve and look again next block.
-                if let Ok(bands) = p.eq.try_lock() {
-                    fx.eq.load(self.rate as f32, &bands);
-                    fx.eq.seen = gen;
+                let (echo, reverb) = (p.echo.get(), p.reverb.get());
+                if echo > 0.0 {
+                    fx.echo.run(buf, echo, 320.0, 0.45);
                 }
+                if reverb > 0.0 {
+                    fx.reverb.run(buf, reverb, 0.65, 0.5);
+                }
+                let gen = p.eq_gen.load(Relaxed);
+                if gen != fx.eq.seen {
+                    // If the window is mid-change, keep the old curve and look again next block.
+                    if let Ok(bands) = p.eq.try_lock() {
+                        fx.eq.load(self.rate as f32, &bands);
+                        fx.eq.seen = gen;
+                    }
+                }
+                if skip != STRIPS + o + 1 {
+                    fx.eq.run(buf);
+                }
+                shared.scope.feed(STRIPS + o, buf);
+                self.out_rest[o] = if nothing && silent(buf) { self.out_rest[o].saturating_add(n as u32) } else { 0 };
             }
-            if skip != STRIPS + o + 1 {
-                fx.eq.run(buf);
-            }
-            shared.scope.feed(STRIPS + o, buf);
             let g = if p.mute.load(Relaxed) { 0.0 } else { level(p.gain_db.get()) };
             dsp::ramp(buf, self.out_gain[o], g);
             self.out_gain[o] = g;
@@ -965,7 +987,9 @@ impl Mixer {
                 }
             }
             // Always running, so turning the delay up never plays old sound.
-            fx.delay.run(buf, (p.delay_ms.get() * self.rate as f32 / 1000.0) as usize);
+            if !asleep || o == 0 {
+                fx.delay.run(buf, (p.delay_ms.get() * self.rate as f32 / 1000.0) as usize);
+            }
             if let Some(w) = self.aux[o].as_mut() {
                 for f in buf.iter() {
                     let _ = w.push(*f);
@@ -1015,6 +1039,11 @@ impl Mixer {
             }
         }
     }
+}
+
+/// Under -140 dB, which nothing can play.
+fn silent(buf: &[[f32; 2]]) -> bool {
+    buf.iter().all(|f| f[0].abs() < 1e-7 && f[1].abs() < 1e-7)
 }
 
 /// The bottom of the fader is true silence.
@@ -1148,6 +1177,12 @@ impl Engine {
                 crate::backend::watch(&sh, &mut || {
                     while bin.try_recv().is_ok() {}
                     housekeeping(&sh);
+                    let heard = |m: &[AtomicF32; 2]| m[0].get().max(m[1].get()) > 0.0015;
+                    if sh.resting.load(Relaxed) && (sh.strips.iter().any(|s| heard(&s.meter)) || sh.outs.iter().any(|o| heard(&o.meter))) {
+                        if let Some(w) = sh.wake.get() {
+                            w();
+                        }
+                    }
                 });
             }),
         );
@@ -1387,5 +1422,50 @@ mod tests {
             worst = worst.max(t.elapsed());
         }
         println!("30 s of audio mixed in {spent:?} = {:.2}% of one core, slowest 10 ms block {worst:?}", spent.as_secs_f64() / 30.0 * 100.0);
+    }
+
+    /// Resting while it's silent must never change what you hear, and must save work.
+    #[test]
+    fn resting_sounds_the_same() {
+        // Noise removal goes alone: its rounding can tip a gate that sits right at its limit.
+        for cleaning in [false, true] {
+            let run = |rest: bool| {
+                let sh = Arc::new(Shared::default());
+                let (mut m, p) = test_mixer(sh.clone());
+                let mut tx = p[0].input(48000, 480, false);
+                let s = &sh.strips[0];
+                s.wires.store(straight(1), Relaxed);
+                for v in [&s.reverb, &s.echo, &s.comp, &s.level, &s.warm, &s.gate] {
+                    v.set(if cleaning { 0.0 } else { 0.4 });
+                }
+                s.denoise.set(if cleaning { 0.4 } else { 0.0 });
+                sh.outs[0].reverb.set(0.3);
+                sh.outs[0].delay_ms.set(200.0);
+                let (mut heard, mut spent) = (vec![], Duration::ZERO);
+                for k in 0..4000 {
+                    let on = k % 2000 < 100;
+                    for i in 0..480 {
+                        let v = if on { ((k * 480 + i) as f32 * 0.03).sin() * 0.3 } else { 0.0 };
+                        tx.push([v; 2]).unwrap();
+                    }
+                    let mut out = [[0f32; 2]; 480];
+                    if !rest {
+                        (m.rest, m.out_rest) = ([0; STRIPS], [0; OUTS]);
+                    }
+                    let t = Instant::now();
+                    m.process(&mut out);
+                    if k % 2000 > 1900 {
+                        spent += t.elapsed();
+                    }
+                    heard.extend(out);
+                }
+                (heard, spent)
+            };
+            let ((a, fast), (b, slow)) = (run(true), run(false));
+            let worst = a.iter().zip(&b).map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs())).fold(0.0, f32::max);
+            println!("silent second: {slow:?} before, {fast:?} resting. Biggest difference {worst:e}");
+            assert!(worst < 1e-5, "{worst}");
+            assert!(fast < slow);
+        }
     }
 }

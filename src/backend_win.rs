@@ -375,8 +375,16 @@ unsafe fn icon_of(path: PCWSTR) -> Option<Art> {
     art
 }
 
-fn list(e: &DeviceEnumerator, dir: Direction) -> (Vec<Device>, Device) {
-    let info = |d: &wasapi::Device| Some(Device { id: d.get_id().ok()?, name: d.get_friendlyname().ok()? });
+/// Asking for a device's name is slow, so each is only asked once in a while.
+fn list(e: &DeviceEnumerator, dir: Direction, names: &mut HashMap<String, String>) -> (Vec<Device>, Device) {
+    let mut info = |d: &wasapi::Device| {
+        let id = d.get_id().ok()?;
+        let name = match names.get(&id) {
+            Some(n) => n.clone(),
+            None => names.entry(id.clone()).or_insert(d.get_friendlyname().ok()?).clone(),
+        };
+        Some(Device { id, name })
+    };
     let all =
         e.get_device_collection(dir).map(|c| (0..c.get_nbr_devices().unwrap_or(0)).filter_map(|i| info(&c.get_device_at_index(i).ok()?)).collect()).unwrap_or_default();
     (all, e.get_default_device(dir).ok().and_then(|d| info(&d)).unwrap_or_default())
@@ -386,15 +394,21 @@ pub fn watch(sh: &Shared, tick: &mut dyn FnMut()) {
     let _ = wasapi::initialize_mta();
     let mut live: Vec<Session> = vec![];
     let mut roots: HashMap<String, Option<u32>> = HashMap::new();
-    let mut slow = Instant::now() - Duration::from_secs(60);
+    let mut slow = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
+    let (mut names, mut asked) = (HashMap::new(), Instant::now());
     let mut held: Vec<bool> = vec![];
     while !sh.quit.load(Relaxed) {
         let visible = sh.visible.load(Relaxed);
         if slow.elapsed() > Duration::from_millis(if visible { 1000 } else { 3000 }) {
             slow = Instant::now();
+            // Names can change in Windows settings.
+            if asked.elapsed() > Duration::from_secs(30) {
+                names.clear();
+                asked = Instant::now();
+            }
             if let Ok(e) = DeviceEnumerator::new() {
-                let (mics, default_mic) = list(&e, Direction::Capture);
-                let (outs, default_out) = list(&e, Direction::Render);
+                let (mics, default_mic) = list(&e, Direction::Capture, &mut names);
+                let (outs, default_out) = list(&e, Direction::Render, &mut names);
                 let new = Devices { mics, outs, default_mic, default_out };
                 let old = std::mem::replace(&mut *sh.devices.lock().unwrap(), new.clone());
                 if !old.default_mic.id.is_empty() && old.default_mic != new.default_mic {

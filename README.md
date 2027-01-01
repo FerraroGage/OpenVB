@@ -76,6 +76,17 @@ adds a panel there. Right-click a tab to float it or give those channels their o
 - Five ready-made sounds: Natural, Podcast, Radio, Gaming and Soft.
 - Sliders for noise removal, even volume, auto level, warmth, S sounds and a gate.
 
+## Sound presets
+
+The **Sound presets** panel changes how everything sounds in one click: Everyday, Gaming, Music, Movies, Late night,
+Voice chat, Streaming and Bass boost. They only touch tone and effects, never your devices, faders or routing, and
+**Undo** puts things back. Save your own too.
+
+## Widgets
+
+The **Widgets** panel is a board of your own controls: volume, mute, meters, noise removal, sound presets, recording, now
+playing and a clock. Press **Edit** to add, drag, resize, recolor or rename them.
+
 ## Editor
 
 **Editor** at the top opens a multitrack recorder. Start from a template (podcast, voice-over, gameplay, singing and

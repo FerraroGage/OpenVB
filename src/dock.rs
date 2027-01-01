@@ -64,8 +64,8 @@ pub fn layout(name: &str) -> Panels {
             d = DockState::new(vec![Inputs]);
             let t = d.main_surface_mut();
             let [top, low] = t.split_below(root, 0.54, vec![Mic, Tools]);
-            let [_, eq] = t.split_right(low, 0.3, vec![Eq, Wiring]);
-            t.split_right(eq, 0.62, vec![Playing, Programs]);
+            let [_, eq] = t.split_right(low, 0.3, vec![Eq, Scenes, Wiring]);
+            t.split_right(eq, 0.62, vec![Playing, Widgets, Programs]);
             let [_, audio] = t.split_right(top, 0.2, vec![Audio]);
             t.split_right(audio, 0.56, vec![Outputs]);
         }
@@ -304,6 +304,11 @@ impl Window {
         self.dock.find_tab(&p).is_some()
     }
 
+    /// Is it in front right now, not behind another tab?
+    pub fn in_view(&self, p: Part) -> bool {
+        !self.set.open && self.dock.iter_leaves().any(|(_, l)| l.tabs().get(l.active.0) == Some(&p))
+    }
+
     /// Show a part on the next frame, wherever it lives.
     pub fn show(&mut self, p: Part) {
         self.wanted = Some(p);
@@ -373,6 +378,8 @@ impl Window {
             Part::Mic => self.mic_page(ui),
             Part::Tools => self.tools_page(ui),
             Part::Editor => self.editor_page(ui),
+            Part::Scenes => self.scenes_page(ui),
+            Part::Widgets => self.widgets_page(ui),
             Part::Tune => self.tune_page(ui),
         }
     }

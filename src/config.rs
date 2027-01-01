@@ -97,13 +97,15 @@ pub enum Part {
     Mic,
     Tools,
     Editor,
+    Scenes,
+    Widgets,
     /// Details of one source. Only while someone is using it.
     Tune,
 }
 
 impl Part {
     /// Everything that can be switched on from the Layout menu.
-    pub const ALL: [Part; 10] = [Part::Inputs, Part::Audio, Part::Outputs, Part::Mic, Part::Eq, Part::Tools, Part::Playing, Part::Programs, Part::Wiring, Part::Editor];
+    pub const ALL: [Part; 12] = [Part::Inputs, Part::Audio, Part::Outputs, Part::Mic, Part::Eq, Part::Tools, Part::Playing, Part::Programs, Part::Wiring, Part::Editor, Part::Scenes, Part::Widgets];
 
     /// Panels of channels can each have their own look.
     pub fn group(self) -> Option<usize> {
@@ -122,6 +124,8 @@ impl Part {
             Part::Mic => "Studio mic",
             Part::Tools => "AI tools",
             Part::Editor => "Editor",
+            Part::Scenes => "Sound presets",
+            Part::Widgets => "Widgets",
             Part::Tune => "Fine-tune",
         }
     }
@@ -154,6 +158,9 @@ pub struct Config {
     /// Looks the user saved.
     pub looks: Vec<LookProfile>,
     pub eqs: Vec<EqPreset>,
+    /// Sound presets the user saved, and the tiles on the Widgets panel.
+    pub scenes: Vec<crate::scenes::Scene>,
+    pub tiles: Option<Vec<crate::widgets::Tile>>,
     /// Where the panels are, and arrangements the user saved.
     pub dock: String,
     /// The panels to go back to after the editor.
@@ -198,6 +205,8 @@ impl Default for Config {
             accent: theme::BLUE,
             looks: vec![],
             eqs: vec![],
+            scenes: vec![],
+            tiles: None,
             dock: String::new(),
             dock_before: String::new(),
             layouts: vec![],
@@ -342,6 +351,7 @@ impl Config {
         c.no_updates = self.no_updates;
         (c.greeted, c.map, c.eqs) = (true, self.map.clone(), self.eqs.clone());
         (c.dock, c.layouts, c.locked) = (self.dock.clone(), self.layouts.clone(), self.locked);
+        (c.scenes, c.tiles) = (self.scenes.clone(), self.tiles.clone());
         c.dock_before = self.dock_before.clone();
         (c.part_looks, c.window) = (self.part_looks, self.window);
         Some(c)

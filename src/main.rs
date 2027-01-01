@@ -18,6 +18,7 @@ mod link;
 mod media;
 mod playing;
 mod resample;
+mod scenes;
 mod settings;
 mod setup;
 mod shell;
@@ -28,6 +29,7 @@ mod ui;
 mod update;
 mod voice;
 mod welcome;
+mod widgets;
 mod wiring;
 
 fn main() -> eframe::Result {
@@ -43,6 +45,12 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let config = config::Config::load();
+    // Sound first. Opening the window takes far longer, and nobody should have to wait for it to be heard.
+    let shared = std::sync::Arc::new(engine::Shared::default());
+    shared.visible.store(true, std::sync::atomic::Ordering::Relaxed);
+    config.apply(&shared);
+    ai::look(&shared);
+    let engine = engine::Engine::start(shared);
     let (size, min) = ui::window_size(&config);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -54,5 +62,5 @@ fn main() -> eframe::Result {
             .with_min_inner_size(min),
         ..Default::default()
     };
-    eframe::run_native("OpenVB", options, Box::new(|cc| Ok(Box::new(ui::Window::new(cc)))))
+    eframe::run_native("OpenVB", options, Box::new(|cc| Ok(Box::new(ui::Window::new(cc, engine, config)))))
 }

@@ -1,4 +1,4 @@
-OpenVB can now record and edit. Press **Editor** at the top.
+Record and edit inside OpenVB, change your whole sound in one click, and build your own board of controls.
 
 **To install:** download the setup file below and run it. It doesn't need an admin password. Windows may warn that the publisher is unknown, because the file isn't signed. If you'd rather not install, use the zip.
 
@@ -6,12 +6,17 @@ OpenVB can now record and edit. Press **Editor** at the top.
 
 New since 0.6.0:
 
-- Editor: record several sources on their own tracks, then split, cut, trim, fade, copy and undo
-- Templates for podcasts, voice-overs, gameplay and singing, and you can save your own
+- Editor: record several sources on their own tracks, then split, cut, trim, fade and undo. Templates for podcasts, voice-overs, gameplay and singing
 - Shorten pauses, Match loudness and Bleep buttons, and music that gets quieter while someone talks
 - Export to MP3 or WAV at podcast or YouTube loudness
+- Sound presets: Gaming, Music, Movies, Late night and more, with Undo, and you can save your own
+- Widgets: a panel of controls you pick, drag, resize and color
+- Faster start: your audio comes on first, before the window opens
+- Lighter: silent sources rest, and the window only redraws quickly when something is moving
 - A **+** beside the tabs of every panel adds or moves a panel there
 - Two mics with the same name now show who made them
+
+The new panels are under **Layout**, or press the **+** beside any tab.
 
 What's in OpenVB:
 

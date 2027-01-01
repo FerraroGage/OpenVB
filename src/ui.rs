@@ -21,6 +21,10 @@ pub struct Window {
     pub config: Config,
     saved: Config,
     dirty: Option<Instant>,
+    /// When the settings were last compared with what's saved.
+    noted: Instant,
+    pub scenes: crate::scenes::State,
+    pub tiles: crate::widgets::State,
     pub strip_meter: [Meter; STRIPS],
     pub out_meter: [Meter; OUTS],
     /// Programs making sound, as of this frame.
@@ -123,14 +127,12 @@ pub fn style(ctx: &egui::Context) {
 }
 
 impl Window {
-    pub fn new(cc: &eframe::CreationContext) -> Self {
+    pub fn new(cc: &eframe::CreationContext, engine: Engine, config: Config) -> Self {
         style(&cc.egui_ctx);
         shell::listen_for_quit(&cc.egui_ctx);
-        let shared = Arc::new(Shared::default());
-        shared.visible.store(true, Relaxed);
-        let config = Config::load();
-        config.apply(&shared);
-        crate::ai::look(&shared);
+        let shared = engine.shared.clone();
+        let c = cc.egui_ctx.clone();
+        let _ = shared.wake.set(Box::new(move || c.request_repaint()));
         let dock = crate::dock::load(&config);
         crate::media::start(shared.clone());
         shared.no_updates.store(config.no_updates, Relaxed);
@@ -138,10 +140,13 @@ impl Window {
         let shown = config.theme(cc.egui_ctx.system_theme() == Some(egui::Theme::Light));
         crate::theme::apply(&cc.egui_ctx, shown, config.accent);
         Self {
-            engine: Engine::start(shared),
+            engine,
             saved: config.clone(),
             config,
             dirty: None,
+            noted: Instant::now(),
+            scenes: Default::default(),
+            tiles: Default::default(),
             strip_meter: [Meter { show: [-60.0; 2], hold: -60.0, held: 0.0 }; STRIPS],
             out_meter: [Meter { show: [-60.0; 2], hold: -60.0, held: 0.0 }; OUTS],
             apps: vec![],
@@ -178,6 +183,13 @@ impl Window {
             load: 0.0,
             load_at: Instant::now(),
         }
+    }
+
+    /// Nothing on screen is moving, so there's no need to draw it thirty times a second.
+    /// The watcher wakes the window as soon as there's sound.
+    fn still(&self) -> bool {
+        let quiet = |m: &Meter| m.show[0].max(m.show[1]) <= -58.0 && m.hold <= -58.0;
+        self.strip_meter.iter().chain(&self.out_meter).all(quiet)
     }
 
     fn header(&mut self, ui: &mut Ui) {
@@ -1050,8 +1062,18 @@ impl eframe::App for Window {
         let pace = match (self.hiding > 0, hidden) {
             (true, _) => 5,
             (_, true) => 500,
+            // Programs' own little bars don't need to be as smooth as the meters.
+            _ if self.still() => {
+                let bars = [Part::Programs, Part::Playing].iter().any(|p| self.in_view(*p)) && self.app_peak.values().any(|p| *p > 0.002);
+                if bars {
+                    100
+                } else {
+                    400
+                }
+            }
             _ => 33,
         };
+        self.engine.shared.resting.store(pace == 400 || pace == 100, Relaxed);
         ctx.request_repaint_after(Duration::from_millis(pace));
 
         for i in 0..STRIPS {
@@ -1069,6 +1091,11 @@ impl eframe::App for Window {
                 self.cleaners[i] = want;
             }
         }
+        // Comparing every setting is real work, so not on every frame.
+        if self.noted.elapsed() < Duration::from_millis(250) {
+            return;
+        }
+        self.noted = Instant::now();
         self.config.capture(&self.engine.shared);
         if self.config != self.saved {
             let t = *self.dirty.get_or_insert_with(Instant::now);
@@ -1112,8 +1139,8 @@ impl eframe::App for Window {
             self.header(ui)
         });
         crate::frame::edges(ui.ctx());
-        sh.media_on.store(self.is_open(Part::Playing), Relaxed);
-        if !self.is_open(Part::Eq) {
+        sh.media_on.store(self.in_view(Part::Playing) || self.in_view(Part::Widgets), Relaxed);
+        if !self.in_view(Part::Eq) {
             sh.scope.target.store(0, Relaxed);
             sh.eq_skip.store(0, Relaxed);
         }
